@@ -40,7 +40,7 @@ func findGoModuleDir(pkgName string) string {
 func TestRawFlacConversionAndMuxingMatrix(t *testing.T) {
 	flacModDir := findGoModuleDir("github.com/mewkiz/flac")
 	if flacModDir == "" {
-		flacModDir = "/Users/fucheng/Tools/go/pkg/mod/github.com/mewkiz/flac@v1.0.14"
+		flacModDir = "/Users/fucheng/.go/pkg/mod/github.com/mewkiz/flac@v1.0.14"
 	}
 	flacDir := filepath.Join(flacModDir, "testdata")
 	if _, err := os.Stat(flacDir); os.IsNotExist(err) {
@@ -49,7 +49,7 @@ func TestRawFlacConversionAndMuxingMatrix(t *testing.T) {
 
 	mp4ffModDir := findGoModuleDir("github.com/Eyevinn/mp4ff")
 	if mp4ffModDir == "" {
-		mp4ffModDir = "/Users/fucheng/Tools/go/pkg/mod/github.com/!eyevinn/mp4ff@v0.55.0"
+		mp4ffModDir = "/Users/fucheng/.go/pkg/mod/github.com/!eyevinn/mp4ff@v0.55.0"
 	}
 	videoSample := filepath.Join(mp4ffModDir, "examples", "multitrack", "testdata", "main_1.mp4")
 	if _, err := os.Stat(videoSample); os.IsNotExist(err) {
@@ -202,7 +202,7 @@ func TestCorruptAndInvalidAudioCases(t *testing.T) {
 	// 3. 空音频路径直接复制视频测试
 	mp4ffModDir := findGoModuleDir("github.com/Eyevinn/mp4ff")
 	if mp4ffModDir == "" {
-		mp4ffModDir = "/Users/fucheng/Tools/go/pkg/mod/github.com/!eyevinn/mp4ff@v0.55.0"
+		mp4ffModDir = "/Users/fucheng/.go/pkg/mod/github.com/!eyevinn/mp4ff@v0.55.0"
 	}
 	videoSample := filepath.Join(mp4ffModDir, "examples", "multitrack", "testdata", "main_1.mp4")
 	if _, err := os.Stat(videoSample); err == nil {
@@ -223,7 +223,7 @@ func TestCorruptAndInvalidAudioCases(t *testing.T) {
 func TestPackageRawFlac_ValidStreamInfoButNoFrames(t *testing.T) {
 	flacModDir := findGoModuleDir("github.com/mewkiz/flac")
 	if flacModDir == "" {
-		flacModDir = "/Users/fucheng/Tools/go/pkg/mod/github.com/mewkiz/flac@v1.0.14"
+		flacModDir = "/Users/fucheng/.go/pkg/mod/github.com/mewkiz/flac@v1.0.14"
 	}
 	flacDir := filepath.Join(flacModDir, "testdata")
 	flacFiles, err := filepath.Glob(filepath.Join(flacDir, "*.flac"))
@@ -257,7 +257,7 @@ func TestPackageRawFlac_ValidStreamInfoButNoFrames(t *testing.T) {
 func TestPackageRawFlac_RejectsTruncatedFrame(t *testing.T) {
 	flacModDir := findGoModuleDir("github.com/mewkiz/flac")
 	if flacModDir == "" {
-		flacModDir = "/Users/fucheng/Tools/go/pkg/mod/github.com/mewkiz/flac@v1.0.14"
+		flacModDir = "/Users/fucheng/.go/pkg/mod/github.com/mewkiz/flac@v1.0.14"
 	}
 	samplePath := filepath.Join(flacModDir, "testdata", "love.flac")
 	data, err := os.ReadFile(samplePath)
