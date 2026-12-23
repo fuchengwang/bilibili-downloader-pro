@@ -7,6 +7,7 @@ import {
   EyeOff
 } from 'lucide-vue-next'
 import UpdatePanel from './UpdatePanel.vue'
+import { preferredQualities } from '../utils/library-download'
 import AppSelect from './AppSelect.vue'
 import { config, license, updater } from '../../wailsjs/go/models'
 import {
@@ -251,17 +252,6 @@ const themeOptions = [
   { value: 'system', label: '跟随系统' }
 ]
 
-const qualityOptions = [
-  { value: 'highest', label: '自动最高画质' },
-  { value: '127', label: '8K 超高清' },
-  { value: '120', label: '4K 超清' },
-  { value: '116', label: '1080P 60帧' },
-  { value: '112', label: '1080P 高码率' },
-  { value: '80', label: '1080P 高清' },
-  { value: '64', label: '720P 高清' },
-  { value: '32', label: '480P 清晰' }
-]
-
 const codecOptions = [
   { value: 'auto', label: '自动（优先兼容）' },
   { value: 'AVC', label: 'AVC / H.264' },
@@ -349,7 +339,7 @@ const limitUnitOptions = [
             <div class="setting-control select-control">
               <AppSelect
                 :model-value="form.defaultQuality"
-                :options="qualityOptions"
+                :options="preferredQualities"
                 aria-label="首选画质"
                 @update:model-value="val => { form.defaultQuality = String(val); savePreference('defaultQuality', form.defaultQuality) }"
               />

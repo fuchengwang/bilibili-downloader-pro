@@ -6,13 +6,9 @@ import {
   QrCode,
   Globe,
   KeyRound,
-  LogOut,
   RotateCw,
-  Crown,
-  Coins,
   ShieldCheck,
   Smartphone,
-  Sparkles,
   HelpCircle,
   CheckCircle2
 } from 'lucide-vue-next'
@@ -21,7 +17,6 @@ import {
   GenerateQRCode,
   PollQRCode,
   GetUserInfo,
-  Logout,
   SaveRawCookie,
   OpenNativeBrowserLogin
 } from '../../wailsjs/go/main/App'
@@ -33,7 +28,6 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'close'): void
   (e: 'login-success', user: bilibili.UserInfo): void
-  (e: 'logout-success'): void
   (e: 'show-toast', msg: string, type: 'success' | 'error' | 'info'): void
 }>()
 
@@ -261,17 +255,6 @@ async function handleSaveCookie() {
   }
 }
 
-// 退出登录
-async function handleLogout() {
-  try {
-    await Logout()
-    emit('logout-success')
-    emit('show-toast', '已退出当前账号', 'info')
-    emit('close')
-  } catch (err: any) {
-    emit('show-toast', '退出登录失败: ' + err.message, 'error')
-  }
-}
 </script>
 
 <template>
@@ -288,56 +271,7 @@ async function handleLogout() {
         </button>
       </div>
 
-      <!-- State A: Already Logged In Profile View -->
-      <div v-if="userInfo && userInfo.isLogin" class="profile-body">
-        <div class="user-card">
-          <div class="avatar-wrap">
-            <img :src="userInfo.face" class="user-avatar" alt="Avatar" />
-            <span class="user-level-badge">LV{{ userInfo.level }}</span>
-          </div>
-
-          <div class="user-main-info">
-            <div class="uname-row">
-              <span class="uname">{{ userInfo.uname }}</span>
-              <span v-if="userInfo.vipStatus === 1" class="vip-badge">
-                <Crown :size="12" />
-                <span>{{ userInfo.vipLabel || '大会员' }}</span>
-              </span>
-            </div>
-            <div class="uid-text">UID: {{ userInfo.mid }}</div>
-            <div v-if="userInfo.vipDueStr" class="vip-expire-text">
-              大会员有效期至: {{ userInfo.vipDueStr }}
-            </div>
-          </div>
-        </div>
-
-        <div class="profile-stats-grid">
-          <div class="stat-card">
-            <Coins :size="16" class="stat-icon coin-icon" />
-            <div class="stat-info">
-              <span class="stat-label">硬币数</span>
-              <span class="stat-val">{{ userInfo.money.toFixed(1) }}</span>
-            </div>
-          </div>
-          <div class="stat-card">
-            <Sparkles :size="16" class="stat-icon vip-icon" />
-            <div class="stat-info">
-              <span class="stat-label">账号特权</span>
-              <span class="stat-val">{{ userInfo.vipStatus === 1 ? '已解锁 8K/4K/1080P60' : '可下载 1080P 高清' }}</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="profile-footer">
-          <button class="btn-secondary logout-btn" @click="handleLogout">
-            <LogOut :size="14" />
-            <span>退出当前账号</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- State B: Login Forms -->
-      <div v-else class="login-body">
+      <div class="login-body">
         <!-- Tabs -->
         <div class="login-tabs">
           <button
@@ -574,167 +508,6 @@ async function handleLogout() {
   background: var(--bg-hover);
 }
 
-/* User Profile Card */
-.profile-body {
-  padding: 24px 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-}
-
-.user-card {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  background: var(--bg-tertiary);
-  padding: 16px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-subtle);
-}
-
-.avatar-wrap {
-  position: relative;
-  width: 56px;
-  height: 56px;
-  flex-shrink: 0;
-}
-
-.user-avatar {
-  width: 100%;
-  height: 100%;
-  border-radius: 50%;
-  object-fit: cover;
-  border: 2px solid var(--border-subtle);
-}
-
-.user-level-badge {
-  position: absolute;
-  bottom: -2px;
-  right: -2px;
-  background: var(--primary);
-  color: #fff;
-  font-size: 10px;
-  font-weight: 700;
-  padding: 1px 4px;
-  border-radius: 4px;
-  border: 1px solid var(--bg-card);
-}
-
-.user-main-info {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  overflow: hidden;
-}
-
-.uname-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.uname {
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--text-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.vip-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  background: linear-gradient(135deg, #fb7299, #ff5722);
-  color: #fff;
-  font-size: 10px;
-  font-weight: 600;
-  padding: 2px 6px;
-  border-radius: 4px;
-  flex-shrink: 0;
-}
-
-.uid-text {
-  font-size: 12px;
-  color: var(--text-muted);
-}
-
-.vip-expire-text {
-  font-size: 11px;
-  color: var(--text-secondary);
-}
-
-.profile-stats-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 12px;
-}
-
-.stat-card {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 12px;
-  background: var(--bg-tertiary);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-}
-
-.stat-icon {
-  flex-shrink: 0;
-}
-
-.coin-icon {
-  color: #f59e0b;
-}
-
-.vip-icon {
-  color: var(--primary);
-}
-
-.stat-info {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  overflow: hidden;
-}
-
-.stat-label {
-  font-size: 11px;
-  color: var(--text-muted);
-}
-
-.stat-val {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.profile-footer {
-  display: flex;
-  justify-content: flex-end;
-}
-
-.logout-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 16px;
-  font-size: 13px;
-  color: var(--text-secondary);
-}
-
-.logout-btn:hover {
-  color: #ef4444;
-  border-color: rgba(239, 68, 68, 0.3);
-  background: rgba(239, 68, 68, 0.05);
-}
-
-/* Login Tabs */
 .login-body {
   padding: 16px 20px 20px;
 }

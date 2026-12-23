@@ -623,6 +623,30 @@ func (a *App) GetUserInfo() (*bilibili.UserInfo, error) {
 	return a.biliClient.GetUserInfo(a.ctx)
 }
 
+// GetFavoriteFolders 获取当前账号的收藏夹
+func (a *App) GetFavoriteFolders() ([]bilibili.FavoriteFolder, error) {
+	if err := a.requireLicense(); err != nil {
+		return nil, err
+	}
+	return a.biliClient.FetchFavoriteFolders(a.ctx)
+}
+
+// GetFavorites 分页读取或搜索收藏
+func (a *App) GetFavorites(folderID int64, keyword string, allFolders bool, cursor string) (*bilibili.LibraryPage, error) {
+	if err := a.requireLicense(); err != nil {
+		return nil, err
+	}
+	return a.biliClient.FetchFavorites(a.ctx, folderID, keyword, allFolders, cursor)
+}
+
+// GetWatchHistory 分页读取或搜索观看历史
+func (a *App) GetWatchHistory(keyword, cursor string) (*bilibili.LibraryPage, error) {
+	if err := a.requireLicense(); err != nil {
+		return nil, err
+	}
+	return a.biliClient.FetchWatchHistory(a.ctx, keyword, cursor)
+}
+
 // Logout 退出登录
 func (a *App) Logout() error {
 	return a.biliClient.ClearCookies()

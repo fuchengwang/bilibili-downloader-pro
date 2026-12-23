@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN" data-platform="darwin">
+<meta charset="utf-8" />
+<title>账号页交互测试</title>
+<style>html, body, #app { height: 100%; }</style>
+<div id="app"></div>
+<script type="module">
+// 用模拟账号运行完整界面：?theme=light|dark|midnight，?vip=1 为大会员，?fail=1 时第二页首次加载失败
+const query = new URL(location.href).searchParams
+const theme = query.get('theme') || 'light'
+let failOnce = query.has('fail')
+const cover = n => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="240" height="150"><rect width="240" height="150" fill="hsl(${n * 47 % 360} 35% 45%)"/></svg>`)}`
+const now = Math.floor(Date.now() / 1000)
+const all = kind => Array.from({ length: 95 }, (_, i) => ({
+  key: `${kind}-${i}`, url: `https://www.bilibili.com/video/BV${i}`, cover: cover(i), owner: i % 4 ? '测试UP主' : '名字特别特别长的一位测试UP主用来检查截断',
+  title: i === 3 ? '已失效视频' : i % 5 === 1 ? `第 ${i} 条 标题非常长的视频，用来检查一行放不下的时候会不会把右边的按钮挤出去或者换行变得乱糟糟的` : `第 ${i} 条 ${i % 3 ? '美食' : '编程'}视频`,
+  subtitle: kind === 'history' && i % 6 === 0 ? 'P3 第三集的标题' : '', durationStr: '12:34',
+  time: now - i * (kind === 'history' ? 9000 : 86400), parts: i % 6 ? 1 : 12, invalid: i === 3, collectionId: i % 6 === 2 ? 7 : 0,
+}))
+const data = { favorites: all('favorites'), history: all('history') }
+window.qa = { calls: [], added: [] }
+async function page(kind, keyword, cursor) {
+  await new Promise(resolve => setTimeout(resolve, 150))
+  const n = Number(cursor || 1)
+  if (n === 2 && failOnce) { failOnce = false; throw '加载失败，请检查网络后重试' }
+  const list = data[kind].filter(item => item.title.includes(keyword))
+  return { items: list.slice((n - 1) * 20, n * 20), next: String(n + 1), hasMore: n * 20 < list.length }
+}
+const user = { isLogin: true, mid: 10001, uname: '测试账号', face: cover(5), level: 6, vipType: 1, vipStatus: 0, vipLabel: '普通用户', vipDueDate: 1, vipDueStr: '2026-11-23', money: 128.5 }
+if (query.has('vip')) Object.assign(user, { vipStatus: 1, vipType: 2, vipLabel: '年度大会员', vipDueStr: '2027-11-23' })
+const episodes = Array.from({ length: 6 }, (_, i) => ({ index: i + 1, page: i + 1, cid: 100 + i, bvid: 'BV0', aid: 1, epid: 0, title: `第 ${i + 1} 集`, longTitle: '', duration: 60, durationStr: '01:00', cover: cover(i), badge: '' }))
+let settings = { downloadDir: '', defaultQuality: 'highest', defaultCodec: 'auto', autoClipboard: false, theme }
+const mocks = {
+  GetSettings: async () => ({ ...settings }), SaveSettings: async next => { settings = next },
+  GetUserInfo: async () => user, GetCachedUserInfo: async () => user, CheckLicense: async () => ({ success: true, data: {} }),
+  GetTasks: async () => [], ReadClipboard: async () => '', GetUpdateState: async () => ({ revision: 0 }), Logout: async () => {},
+  GetFavoriteFolders: async () => [{ id: 1, title: '默认收藏夹', count: 95 }, { id: 2, title: '名字比较长的学习资料收藏夹', count: 40 }],
+  GetFavorites: async (...args) => { window.qa.calls.push(['favorites', ...args]); return page('favorites', args[1], args[3]) },
+  GetWatchHistory: async (...args) => { window.qa.calls.push(['history', ...args]); return page('history', ...args) },
+  // 第 6 的倍数为多P，除以 6 余 2 为合集，其余为单个视频；余 5 的解析失败
+  ParseURL: async url => {
+    await new Promise(resolve => setTimeout(resolve, 120))
+    const n = Number(url.match(/BV(\d+)/)[1]) % 6
+    if (n === 5) throw '稿件不可见'
+    const parts = n === 0 || n === 2 ? episodes : episodes.slice(0, 1)
+    return { type: 'normal', bvid: 'BV0', aid: 1, title: '视频', collectionTitle: n === 2 ? '测试合集' : '', isCollection: parts.length > 1, totalParts: parts.length, hasLinkedEpisode: true, defaultPage: Math.min(2, parts.length), episodes: parts, ...(n === 2 ? { collectionId: 7, collectionVideos: {} } : {}) }
+  },
+  GetPlaybackInfo: async () => ({ qualities: [{ id: 120, label: '4K 超清', isVipRequired: true }, { id: 80, label: '1080P 高清', isAvailable: true }, { id: 64, label: '720P 高清', isAvailable: true }] }),
+  GetCollectionVideoParts: async ep => ({ bvid: ep.bvid, parts: [ep] }),
+  AddDownloadTasks: async req => { window.qa.added.push(req); return [{ id: String(Math.random()), title: req.title, status: 'pending', createdAt: now }] },
+  CheckHistoryFiles: async () => ({}),
+}
+window.go = { main: { App: new Proxy(mocks, { get: (target, name) => target[name] || (async () => null) }) } }
+window.runtime = new Proxy({ Environment: async () => ({ platform: 'darwin' }), EventsOnMultiple: () => () => {} }, { get: (target, name) => target[name] || (() => {}) })
+localStorage.setItem('bbdown-theme', theme)
+await import('../../src/main.ts')
+</script>
+</html>

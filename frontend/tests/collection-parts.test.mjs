@@ -401,7 +401,7 @@ test('downloaded requires an existing file and the actual selected quality and c
 
 test('submitting 314 episodes closes the selector before the Go call settles and keeps failures retryable', async () => {
   const app = readFileSync(new URL('../src/App.vue', import.meta.url), 'utf8')
-  const source = app.slice(app.indexOf('function handleEpisodeBatchSubmit'), app.indexOf('function showDownloadResults'))
+  const source = app.slice(app.indexOf('function episodeRequest'), app.indexOf('function showDownloadResults'))
   const episodes = Array.from({ length: 314 }, (_, i) => ({ cid: i + 1 }))
   const requests = []
   const c = vm.createContext({

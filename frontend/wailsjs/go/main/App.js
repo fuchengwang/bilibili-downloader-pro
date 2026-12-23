@@ -66,6 +66,14 @@ export function GetCollectionVideoParts(arg1) {
   return window['go']['main']['App']['GetCollectionVideoParts'](arg1);
 }
 
+export function GetFavoriteFolders() {
+  return window['go']['main']['App']['GetFavoriteFolders']();
+}
+
+export function GetFavorites(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['GetFavorites'](arg1, arg2, arg3, arg4);
+}
+
 export function GetPlaybackInfo(arg1, arg2, arg3, arg4, arg5, arg6) {
   return window['go']['main']['App']['GetPlaybackInfo'](arg1, arg2, arg3, arg4, arg5, arg6);
 }
@@ -84,6 +92,10 @@ export function GetUpdateState() {
 
 export function GetUserInfo() {
   return window['go']['main']['App']['GetUserInfo']();
+}
+
+export function GetWatchHistory(arg1, arg2) {
+  return window['go']['main']['App']['GetWatchHistory'](arg1, arg2);
 }
 
 export function Logout() {

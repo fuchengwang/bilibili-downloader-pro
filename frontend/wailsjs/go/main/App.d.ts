@@ -38,6 +38,10 @@ export function GetCachedUserInfo():Promise<bilibili.UserInfo>;
 
 export function GetCollectionVideoParts(arg1:bilibili.EpisodeInfo):Promise<bilibili.CollectionVideo>;
 
+export function GetFavoriteFolders():Promise<Array<bilibili.FavoriteFolder>>;
+
+export function GetFavorites(arg1:number,arg2:string,arg3:boolean,arg4:string):Promise<bilibili.LibraryPage>;
+
 export function GetPlaybackInfo(arg1:string,arg2:number,arg3:number,arg4:number,arg5:boolean,arg6:boolean):Promise<bilibili.PlaybackInfo>;
 
 export function GetSettings():Promise<config.Settings>;
@@ -47,6 +51,8 @@ export function GetTasks():Promise<Array<downloader.DownloadTask>>;
 export function GetUpdateState():Promise<updater.State>;
 
 export function GetUserInfo():Promise<bilibili.UserInfo>;
+
+export function GetWatchHistory(arg1:string,arg2:string):Promise<bilibili.LibraryPage>;
 
 export function Logout():Promise<void>;
 

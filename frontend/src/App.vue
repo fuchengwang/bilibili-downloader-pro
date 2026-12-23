@@ -7,6 +7,9 @@ import Header from './components/Header.vue'
 import QuickParse from './components/QuickParse.vue'
 import DownloadQueue from './components/DownloadQueue.vue'
 import HistoryList from './components/HistoryList.vue'
+import { getCollectionVideoParts } from './utils/collection-parts-cache'
+import type { DownloadRange } from './utils/library-download'
+import AccountView from './components/AccountView.vue'
 import SettingsView from './components/SettingsView.vue'
 import EpisodeSelectorModal from './components/EpisodeSelectorModal.vue'
 import CollectionSelectorModal from './components/CollectionSelectorModal.vue'
@@ -20,6 +23,7 @@ import {
   GetUserInfo,
   GetCachedUserInfo,
   AddDownloadTasks,
+  ParseURL,
   PauseTask,
   ResumeTask,
   CancelTask,
@@ -43,7 +47,8 @@ import { mergeTaskSnapshots, moveQueueTasks, orderedQueueTasks, type QueueMoveAc
 import { clearEpisodePlaybackCache } from './utils/episode-playback'
 
 // State
-const activeTab = ref<'parse' | 'queue' | 'history' | 'settings'>('parse')
+const activeTab = ref<'parse' | 'queue' | 'history' | 'settings' | 'account'>('parse')
+const accountOpened = ref(false) // 首次打开账号页时才加载收藏
 const tasks = ref<downloader.DownloadTask[]>([])
 const unreadCompletedCount = ref(0)
 const userInfo = ref<bilibili.UserInfo | null>(readStartupAccount())
@@ -391,6 +396,16 @@ function handleTabChange(tab: string) {
   }
 }
 
+// 已登录时在主内容区查看账号，未登录才弹出登录窗口
+function openAccount() {
+  if (userInfo.value?.isLogin) {
+    accountOpened.value = true
+    activeTab.value = 'account'
+  } else {
+    showLoginModal.value = true
+  }
+}
+
 // 计算活跃任务数与总速度
 const activeTasks = computed(() => {
   return tasks.value.filter(t => t.status === 'downloading' || t.status === 'merging')
@@ -419,6 +434,7 @@ const currentTabTitle = computed(() => {
     case 'queue': return '下载任务队列'
     case 'history': return '已完成下载历史'
     case 'settings': return '偏好设置'
+    case 'account': return '我的账号'
     default: return '哔哩下载器专业版'
   }
 })
@@ -438,6 +454,29 @@ function handleEpisodeFormatChange(quality: string, codec: string) {
   activeEpisodeCodec.value = codec
 }
 
+function queueEpisode(
+  detail: bilibili.VideoDetail,
+  ep: bilibili.EpisodeInfo,
+  quality: string,
+  codec: string
+) {
+  const req: any = {
+    bvid: ep.bvid || detail.bvid,
+    aid: ep.aid || detail.aid,
+    epid: ep.epid || 0,
+    title: detail.collectionTitle || detail.title,
+    cover: ep.cover || detail.cover,
+    sourcePage: ep.page || 1,
+    isBangumi: detail.type === 'bangumi',
+    isCheese: detail.type === 'cheese',
+    ssid: detail.seasonId || 0,
+    targetQuality: quality,
+    targetCodec: codec,
+    episodes: [ep.cid],
+  }
+  return AddDownloadTasks(req)
+}
+
 // 单集快速下载
 async function handleQuickDownloadSingle(
   detail: bilibili.VideoDetail,
@@ -446,36 +485,42 @@ async function handleQuickDownloadSingle(
   codec: string
 ) {
   try {
-    const req: any = {
-      bvid: ep.bvid || detail.bvid,
-      aid: ep.aid || detail.aid,
-      epid: ep.epid || 0,
-      title: detail.collectionTitle || detail.title,
-      cover: ep.cover || detail.cover,
-      sourcePage: ep.page || 1,
-      isBangumi: detail.type === 'bangumi',
-      isCheese: detail.type === 'cheese',
-      ssid: detail.seasonId || 0,
-      targetQuality: quality,
-      targetCodec: codec,
-      episodes: [ep.cid],
-    }
-    const added = await AddDownloadTasks(req)
-    showDownloadResults(added || [])
+    showDownloadResults(await queueEpisode(detail, ep, quality, codec) || [])
   } catch (err: any) {
-    showToast('添加任务失败: ' + err.message, 'error')
+    showToast('添加任务失败: ' + (err?.message || err), 'error')
   }
 }
 
-// 批量提交分集下载
-function handleEpisodeBatchSubmit(selectedCids: number[], quality: string, codec: string, nestedVideos?: string[], expectedQualities?: Record<number, number>) {
-  if (!activeEpisodeDetail.value || selectedCids.length === 0 || batchSubmitting.value) return
-  const detail = activeEpisodeDetail.value
-  const firstEpWithEpid = detail.episodes?.find(ep => ep.epid > 0)
-  const req = {
+// 收藏和历史沿用链接解析流程，由账号页汇报结果。
+async function queueLibraryVideo(detail: bilibili.VideoDetail, range: DownloadRange, quality: string): Promise<{ tasks: downloader.DownloadTask[], skipped: number }> {
+  const codec = settings.value.defaultCodec || 'auto'
+  const linked = detail.hasLinkedEpisode ? detail.episodes[(detail.defaultPage || 1) - 1] : undefined
+  if (!linked) throw new Error('没有找到对应的单集')
+  if (range === 'one') return { tasks: await queueEpisode(detail, linked, quality, codec) || [], skipped: 0 }
+  if (!detail.collectionId) {
+    return { tasks: await AddDownloadTasks(episodeRequest(detail, detail.episodes.map(ep => ep.cid), quality, codec)) || [], skipped: 0 }
+  }
+  // 合集里的视频各自可能有多个分P；个别读不到的跳过，不影响其余视频。
+  const groups = await Promise.allSettled((range === 'all' ? detail.episodes : [linked])
+    .map(async ep => detail.collectionVideos?.[ep.bvid] || getCollectionVideoParts(ep)))
+  const videos = groups.flatMap(group => group.status === 'fulfilled' ? [group.value] : [])
+  if (!videos.length) throw new Error('读取分P失败，请稍后重试')
+  const cids = videos.flatMap(video => video.parts.map(part => part.cid))
+  const tasks = await AddDownloadTasks(episodeRequest(detail, cids, quality, codec, videos.map(video => video.bvid))) || []
+  return { tasks, skipped: groups.length - videos.length }
+}
+
+// 负数版本号与解析页的链接版本互不重复，避免沿用另一条链接的画质选择。
+let librarySelection = 0
+function openLibrarySelector(detail: bilibili.VideoDetail, quality: string) {
+  handleOpenEpisodes(detail, quality, settings.value.defaultCodec || 'auto', --librarySelection)
+}
+
+function episodeRequest(detail: bilibili.VideoDetail, cids: number[], quality: string, codec: string, nestedVideos?: string[], expectedQualities?: Record<number, number>): any {
+  return {
     bvid: detail.bvid,
     aid: detail.aid,
-    epid: firstEpWithEpid?.epid || 0,
+    epid: detail.episodes?.find(ep => ep.epid > 0)?.epid || 0,
     title: detail.collectionTitle || detail.title,
     cover: detail.cover,
     sourcePage: detail.episodes[(detail.defaultPage || 1) - 1]?.page || 1,
@@ -484,10 +529,17 @@ function handleEpisodeBatchSubmit(selectedCids: number[], quality: string, codec
     ssid: detail.seasonId || 0,
     targetQuality: quality,
     targetCodec: codec,
-    episodes: selectedCids,
+    episodes: cids,
     nestedVideos: nestedVideos || [],
     expectedQualities,
   }
+}
+
+// 批量提交分集下载
+function handleEpisodeBatchSubmit(selectedCids: number[], quality: string, codec: string, nestedVideos?: string[], expectedQualities?: Record<number, number>) {
+  if (!activeEpisodeDetail.value || selectedCids.length === 0 || batchSubmitting.value) return
+  const detail = activeEpisodeDetail.value
+  const req = episodeRequest(detail, selectedCids, quality, codec, nestedVideos, expectedQualities)
   showEpisodeModal.value = false
   activeTab.value = 'queue'
   void enqueueEpisodeBatch(req)
@@ -801,7 +853,7 @@ function handleLicenseDeactivated(key: string) {
       :completed-task-count="unreadCompletedCount"
       :has-update="updateState.hasUpdate"
       @change-tab="handleTabChange"
-      @open-login="showLoginModal = true"
+      @open-login="openAccount"
       @retry-account="refreshUserInfo"
     />
 
@@ -827,7 +879,7 @@ function handleLicenseDeactivated(key: string) {
             @open-episodes="handleOpenEpisodes"
             @quick-download-single="handleQuickDownloadSingle"
             @show-toast="showToast"
-            @open-login="showLoginModal = true"
+            @open-login="openAccount"
           />
         </div>
 
@@ -844,7 +896,7 @@ function handleLicenseDeactivated(key: string) {
             :all-action="queueAllAction"
             :view-mode="listViewMode"
             @update:view-mode="setListViewMode"
-            @open-login="showLoginModal = true"
+            @open-login="openAccount"
             @pause-task="onPauseTask"
             @resume-task="onResumeTask"
             @cancel-task="onCancelTask"
@@ -891,6 +943,23 @@ function handleLicenseDeactivated(key: string) {
             @license-deactivated="handleLicenseDeactivated"
           />
         </div>
+
+        <!-- View 5: Account, favorites and watch history -->
+        <div v-if="accountOpened" v-show="activeTab === 'account'" class="tab-view">
+          <AccountView
+            :user-info="userInfo"
+            :active="activeTab === 'account'"
+            :view-mode="listViewMode"
+            @update:view-mode="setListViewMode"
+            :queue-detail="queueLibraryVideo"
+            @open-selector="openLibrarySelector"
+            @queued="showDownloadResults($event, false)"
+            @open-login="showLoginModal = true"
+            @logout-success="handleLogoutSuccess"
+            @session-expired="refreshUserInfo"
+            @show-toast="showToast"
+          />
+        </div>
       </main>
     </div>
 
@@ -927,7 +996,6 @@ function handleLicenseDeactivated(key: string) {
       :user-info="userInfo"
       @close="showLoginModal = false"
       @login-success="handleLoginSuccess"
-      @logout-success="handleLogoutSuccess"
       @show-toast="showToast"
     />
 
