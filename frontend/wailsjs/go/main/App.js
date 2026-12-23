@@ -38,6 +38,10 @@ export function ClearCompletedTasks(arg1) {
   return window['go']['main']['App']['ClearCompletedTasks'](arg1);
 }
 
+export function ClosePreview() {
+  return window['go']['main']['App']['ClosePreview']();
+}
+
 export function DeactivateLicense() {
   return window['go']['main']['App']['DeactivateLicense']();
 }
@@ -76,6 +80,10 @@ export function GetFavorites(arg1, arg2, arg3, arg4) {
 
 export function GetPlaybackInfo(arg1, arg2, arg3, arg4, arg5, arg6) {
   return window['go']['main']['App']['GetPlaybackInfo'](arg1, arg2, arg3, arg4, arg5, arg6);
+}
+
+export function GetPreview(arg1, arg2, arg3, arg4, arg5, arg6) {
+  return window['go']['main']['App']['GetPreview'](arg1, arg2, arg3, arg4, arg5, arg6);
 }
 
 export function GetSettings() {
@@ -146,6 +154,14 @@ export function ReadClipboard() {
   return window['go']['main']['App']['ReadClipboard']();
 }
 
+export function ReadPreviewHead(arg1, arg2, arg3) {
+  return window['go']['main']['App']['ReadPreviewHead'](arg1, arg2, arg3);
+}
+
+export function ReadPreviewSegment(arg1, arg2, arg3) {
+  return window['go']['main']['App']['ReadPreviewSegment'](arg1, arg2, arg3);
+}
+
 export function RemoveMissingHistoryRecords(arg1) {
   return window['go']['main']['App']['RemoveMissingHistoryRecords'](arg1);
 }
@@ -184,6 +200,10 @@ export function SelectDirectory() {
 
 export function SetAutomaticUpdateCheck(arg1) {
   return window['go']['main']['App']['SetAutomaticUpdateCheck'](arg1);
+}
+
+export function SetPreviewFullscreen(arg1) {
+  return window['go']['main']['App']['SetPreviewFullscreen'](arg1);
 }
 
 export function ShowMainWindow() {

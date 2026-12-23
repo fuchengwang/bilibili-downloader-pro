@@ -227,12 +227,12 @@ func (c *Client) explainCheesePlaybackFailure(ctx context.Context, epid int64, f
 		}
 		if status.IsExpired {
 			err := playbackError("purchase_required", failure.Detail)
-			err.Message = "当前账号的课程观看权益已过期，付费课时无法下载"
+			err.Message = "当前账号的课程观看权益已过期，无法观看付费课时"
 			return err
 		}
 		if status.Payed != nil && *status.Payed == 0 {
 			err := playbackError("purchase_required", failure.Detail)
-			err.Message = "当前账号尚未购买该课程，付费课时无法下载"
+			err.Message = "当前账号尚未购买该课程，无法观看付费课时"
 			return err
 		}
 		break

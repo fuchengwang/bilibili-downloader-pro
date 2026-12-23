@@ -24,6 +24,8 @@ export function CheckLicense(arg1:boolean):Promise<main.LicenseResult>;
 
 export function ClearCompletedTasks(arg1:boolean):Promise<void>;
 
+export function ClosePreview():Promise<void>;
+
 export function DeactivateLicense():Promise<main.LicenseResult>;
 
 export function DeleteTask(arg1:string,arg2:boolean):Promise<void>;
@@ -43,6 +45,8 @@ export function GetFavoriteFolders():Promise<Array<bilibili.FavoriteFolder>>;
 export function GetFavorites(arg1:number,arg2:string,arg3:boolean,arg4:string):Promise<bilibili.LibraryPage>;
 
 export function GetPlaybackInfo(arg1:string,arg2:number,arg3:number,arg4:number,arg5:boolean,arg6:boolean):Promise<bilibili.PlaybackInfo>;
+
+export function GetPreview(arg1:string,arg2:number,arg3:number,arg4:number,arg5:boolean,arg6:boolean):Promise<bilibili.PreviewInfo>;
 
 export function GetSettings():Promise<config.Settings>;
 
@@ -78,6 +82,10 @@ export function PrioritizeTasks(arg1:Array<string>):Promise<void>;
 
 export function ReadClipboard():Promise<string>;
 
+export function ReadPreviewHead(arg1:string,arg2:number,arg3:number):Promise<downloader.PreviewHead>;
+
+export function ReadPreviewSegment(arg1:string,arg2:number,arg3:number):Promise<string>;
+
 export function RemoveMissingHistoryRecords(arg1:Record<string, string>):Promise<Array<string>>;
 
 export function ReorderTasks(arg1:Array<string>):Promise<void>;
@@ -97,5 +105,7 @@ export function SaveSettings(arg1:config.Settings):Promise<void>;
 export function SelectDirectory():Promise<string>;
 
 export function SetAutomaticUpdateCheck(arg1:boolean):Promise<void>;
+
+export function SetPreviewFullscreen(arg1:boolean):Promise<void>;
 
 export function ShowMainWindow():Promise<void>;

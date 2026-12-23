@@ -117,6 +117,7 @@ func main() {
 			},
 			Preferences: &mac.Preferences{
 				ApplicationNameForUserAgent: "Version/18.0 Safari/605.1.15 Chrome/133.0.0.0",
+				FullscreenEnabled:           mac.Enabled, // 预览视频时可全屏
 			},
 		},
 		Windows: &windows.Options{

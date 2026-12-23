@@ -488,22 +488,17 @@ async function handleQuickDownloadSingle(
 }
 
 // 收藏和历史沿用链接解析流程，由账号页汇报结果。
-async function queueLibraryVideo(detail: bilibili.VideoDetail, range: DownloadRange, quality: string): Promise<{ tasks: downloader.DownloadTask[], skipped: number }> {
+async function queueLibraryVideo(detail: bilibili.VideoDetail, range: DownloadRange, quality: string): Promise<downloader.DownloadTask[]> {
   const codec = settings.value.defaultCodec || 'auto'
   const linked = detail.hasLinkedEpisode ? detail.episodes[(detail.defaultPage || 1) - 1] : undefined
   if (!linked) throw new Error('没有找到对应的单集')
-  if (range === 'one') return { tasks: await queueEpisode(detail, linked, quality, codec) || [], skipped: 0 }
+  if (range === 'one') return await queueEpisode(detail, linked, quality, codec) || []
   if (!detail.collectionId) {
-    return { tasks: await AddDownloadTasks(episodeRequest(detail, detail.episodes.map(ep => ep.cid), quality, codec)) || [], skipped: 0 }
+    return await AddDownloadTasks(episodeRequest(detail, detail.episodes.map(ep => ep.cid), quality, codec)) || []
   }
-  // 合集里的视频各自可能有多个分P；个别读不到的跳过，不影响其余视频。
-  const groups = await Promise.allSettled((range === 'all' ? detail.episodes : [linked])
-    .map(async ep => detail.collectionVideos?.[ep.bvid] || getCollectionVideoParts(ep)))
-  const videos = groups.flatMap(group => group.status === 'fulfilled' ? [group.value] : [])
-  if (!videos.length) throw new Error('读取分P失败，请稍后重试')
-  const cids = videos.flatMap(video => video.parts.map(part => part.cid))
-  const tasks = await AddDownloadTasks(episodeRequest(detail, cids, quality, codec, videos.map(video => video.bvid))) || []
-  return { tasks, skipped: groups.length - videos.length }
+  // 视频属于合集时，它的分P要另外读取。
+  const video = detail.collectionVideos?.[linked.bvid] || await getCollectionVideoParts(linked)
+  return await AddDownloadTasks(episodeRequest(detail, video.parts.map(part => part.cid), quality, codec, [video.bvid])) || []
 }
 
 // 负数版本号与解析页的链接版本互不重复，避免沿用另一条链接的画质选择。
@@ -886,6 +881,7 @@ function handleLicenseDeactivated(key: string) {
         <div v-show="activeTab === 'parse'" class="tab-view">
           <QuickParse
             ref="quickParseRef"
+            :active="activeTab === 'parse'"
             :default-quality="settings.defaultQuality"
             :default-codec="settings.defaultCodec"
             :user-info="userInfo"

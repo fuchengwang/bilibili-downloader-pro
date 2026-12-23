@@ -96,7 +96,7 @@ function applyRange() {
   <section class="parts-panel" aria-label="当前视频的分 P 选择">
     <div class="parts-heading">
       <button v-if="!standalone" class="back-button" @click="emit('back')"><ArrowLeft :size="15" />合集</button>
-      <h3>{{ video.title }}</h3>
+      <h3 v-if="!standalone">{{ video.title }}</h3>
       <p>共 {{ video.parts.length }} 个分 P</p>
     </div>
     <div class="parts-tools">

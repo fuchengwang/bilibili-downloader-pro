@@ -15,7 +15,7 @@ const all = kind => Array.from({ length: 95 }, (_, i) => ({
   key: `${kind}-${i}`, url: `https://www.bilibili.com/video/BV${i}`, cover: cover(i), owner: i % 4 ? '测试UP主' : '名字特别特别长的一位测试UP主用来检查截断',
   title: i === 3 ? '已失效视频' : i % 5 === 1 ? `第 ${i} 条 标题非常长的视频，用来检查一行放不下的时候会不会把右边的按钮挤出去或者换行变得乱糟糟的` : `第 ${i} 条 ${i % 3 ? '美食' : '编程'}视频`,
   subtitle: kind === 'history' && i % 6 === 0 ? 'P3 第三集的标题' : '', durationStr: '12:34',
-  time: now - i * (kind === 'history' ? 9000 : 86400), parts: i === 2 ? 2 : i % 6 ? 1 : 12, invalid: i === 3, collectionId: i % 6 === 2 ? 700 + i : 0,
+  time: now - i * (kind === 'history' ? 9000 : 86400), parts: i === 2 ? 2 : i % 6 ? 1 : 12, invalid: i === 3,
 }))
 const data = { favorites: all('favorites'), history: all('history'), site: all('site') }
 window.qa = { calls: [], added: [] }
@@ -57,10 +57,17 @@ const mocks = {
     window.qa.added.push(req)
     if (query.has('hang')) return new Promise(() => {})
     const bvids = req.nestedVideos?.length ? req.nestedVideos : [req.bvid]
-    const tasks = req.episodes.map((cid, i) => ({ id: `t${cid}`, bvid: bvids[Math.min(i, bvids.length - 1)], epid: 0, cid, partPage: i + 1, title: req.title, partTitle: `第 ${i + 1} 集`, status: 'queued', progress: 0, speed: 0, speedStr: '0 KB/s', sizeStr: '', qualityId: 80, qualityLabel: '1080P 高清', outputPath: `/tmp/${cid}.mp4`, createdAt: now, queueOrder: cid }))
+    const tasks = req.episodes.map((cid, i) => ({ id: `t${cid}`, bvid: bvids[Math.min(i, bvids.length - 1)], epid: 0, cid, partPage: req.episodes.length > 1 ? i + 1 : req.sourcePage || 1, title: req.title, partTitle: `第 ${i + 1} 集`, status: 'queued', progress: 0, speed: 0, speedStr: '0 KB/s', sizeStr: '', qualityId: 80, qualityLabel: '1080P 高清', outputPath: `/tmp/${cid}.mp4`, createdAt: now, queueOrder: cid }))
     emit('task:batch-update', tasks)
     for (const task of tasks) void simulate(task)
     return tasks
+  },
+  // 真实的播放地址会过期，试播时把 GetPreview 的结果放进 window.qa.preview
+  GetPreview: async (...args) => {
+    window.qa.calls.push(['preview', ...args])
+    await new Promise(resolve => setTimeout(resolve, 200))
+    if (!window.qa.preview) throw 'B 站没有返回播放地址'
+    return structuredClone(window.qa.preview)
   },
   CheckHistoryFiles: async paths => Object.fromEntries(paths.map(path => [path, 'present'])),
 }

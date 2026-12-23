@@ -67,6 +67,8 @@ type DashStream struct {
 	Height     int      `json:"height"`
 	FrameRate  string   `json:"frame_rate"`
 	BiliDRMURI string   `json:"bilidrm_uri"`
+	MimeType   string   `json:"mime_type"`
+	IndexRange string   `json:"-"` // 分段索引的字节范围，仅预览使用
 }
 
 // Some HTML and PGC player responses use camelCase stream URL keys.
@@ -77,6 +79,13 @@ func (d *DashStream) UnmarshalJSON(data []byte) error {
 		BaseURLCamel   string   `json:"baseUrl"`
 		BackupURLCamel []string `json:"backupUrl"`
 		FrameRateCamel string   `json:"frameRate"`
+		MimeTypeCamel  string   `json:"mimeType"`
+		SegmentCamel   struct {
+			IndexRange string `json:"indexRange"`
+		} `json:"SegmentBase"`
+		Segment struct {
+			IndexRange string `json:"index_range"`
+		} `json:"segment_base"`
 	}
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return err
@@ -90,6 +99,13 @@ func (d *DashStream) UnmarshalJSON(data []byte) error {
 	}
 	if d.FrameRate == "" {
 		d.FrameRate = wire.FrameRateCamel
+	}
+	if d.MimeType == "" {
+		d.MimeType = wire.MimeTypeCamel
+	}
+	d.IndexRange = wire.SegmentCamel.IndexRange
+	if d.IndexRange == "" {
+		d.IndexRange = wire.Segment.IndexRange
 	}
 	return nil
 }

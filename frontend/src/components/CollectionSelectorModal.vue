@@ -68,6 +68,8 @@ const canSelect = (cid: number) => {
   if (playbackRequired.value.has(cid) && state === 'unchecked') return false
   return canPlay(cid) || (state === 'checking' && !playbackRequired.value.has(cid))
 }
+// 只有一个视频时不提合集。
+const heading = computed(() => props.detail.episodes.length > 1 && props.detail.collectionTitle || props.detail.title)
 const activeVideoID = ref(props.initialVideo || '')
 const activeVideo = computed(() => groups.value[activeVideoID.value])
 const loading = ref(false)
@@ -245,7 +247,7 @@ function handleSubmit() {
       <div class="modal-header">
         <div class="header-title-box">
           <Layers class="header-icon" :size="20" />
-          <h2 class="title-text" :title="detail.collectionTitle || detail.title">{{ detail.collectionTitle || detail.title }}</h2>
+          <h2 class="title-text" :title="heading">{{ heading }}</h2>
         </div>
         <button class="btn-icon close-btn" @click="emit('close')" title="关闭">
           <X :size="18" />

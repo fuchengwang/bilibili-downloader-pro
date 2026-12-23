@@ -24,18 +24,17 @@ type FavoriteFolder struct {
 
 // LibraryItem 收藏、观看历史或全站列表中的一条视频
 type LibraryItem struct {
-	Key          string `json:"key"` // 列表内去重标识
-	URL          string `json:"url"` // 可直接交给解析流程的链接
-	Title        string `json:"title"`
-	Subtitle     string `json:"subtitle"` // 历史中看到的分P或番剧单集
-	Cover        string `json:"cover"`
-	Owner        string `json:"owner"`
-	DurationStr  string `json:"durationStr"`
-	Time         int64  `json:"time"`  // 收藏、观看或发布时间
-	Parts        int    `json:"parts"` // 稿件分P数
-	Invalid      bool   `json:"invalid"`
-	CollectionID int64  `json:"collectionId"` // 所属合集，0 表示不属于合集
-	aid          int64
+	Key         string `json:"key"` // 列表内去重标识
+	URL         string `json:"url"` // 可直接交给解析流程的链接
+	Title       string `json:"title"`
+	Subtitle    string `json:"subtitle"` // 历史中看到的分P或番剧单集
+	Cover       string `json:"cover"`
+	Owner       string `json:"owner"`
+	DurationStr string `json:"durationStr"`
+	Time        int64  `json:"time"`  // 收藏、观看或发布时间
+	Parts       int    `json:"parts"` // 稿件分P数
+	Invalid     bool   `json:"invalid"`
+	aid         int64
 }
 
 // LibraryPage 一页列表。Next 对调用方不透明，原样传回即可取下一页。
@@ -172,13 +171,11 @@ func (c *Client) FetchFavorites(ctx context.Context, folderID int64, keyword str
 		}
 		result.Items = append(result.Items, item)
 	}
-	c.markCollections(ctx, result.Items)
 	return result, nil
 }
 
-// markCollections 标出属于合集的视频。收藏和历史接口不返回该信息，整页用一次批量查询补上；
-// 标签只是提示，查询失败或过慢时照常显示列表。
-func (c *Client) markCollections(ctx context.Context, items []LibraryItem) {
+// fillParts 补上分P数。搜索结果不带该信息，整页用一次批量查询补上；查询失败或过慢时照常显示列表。
+func (c *Client) fillParts(ctx context.Context, items []LibraryItem) {
 	var ids []string
 	for _, item := range items {
 		if item.aid > 0 && !item.Invalid {
@@ -191,18 +188,14 @@ func (c *Client) markCollections(ctx context.Context, items []LibraryItem) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	cards, err := getPublic[map[string]struct {
-		SeasonID int64 `json:"season_id"`
-		Videos   int   `json:"videos"`
+		Videos int `json:"videos"`
 	}](ctx, c, "/x/article/cards", url.Values{"ids": {strings.Join(ids, ",")}}.Encode())
 	if err != nil {
 		return
 	}
 	for i := range items {
 		card := cards[fmt.Sprintf("av%d", items[i].aid)]
-		items[i].CollectionID = card.SeasonID
-		if items[i].Parts == 0 { // 搜索结果不带分P数
-			items[i].Parts = card.Videos
-		}
+		items[i].Parts = card.Videos
 	}
 }
 
@@ -242,7 +235,6 @@ func (c *Client) FetchWatchHistory(ctx context.Context, keyword, cursor string) 
 			return nil, err
 		}
 		items := historyItems(data.List)
-		c.markCollections(ctx, items)
 		return &LibraryPage{Items: items, HasMore: data.HasMore, Next: strconv.Itoa(page + 1)}, nil
 	}
 
@@ -273,7 +265,6 @@ func (c *Client) FetchWatchHistory(ctx context.Context, keyword, cursor string) 
 		"business": {data.Cursor.Business},
 	}.Encode()
 	items := historyItems(data.List)
-	c.markCollections(ctx, items)
 	return &LibraryPage{
 		Items: items,
 		Next:  next,
@@ -373,7 +364,7 @@ func (c *Client) FetchSiteVideos(ctx context.Context, keyword, cursor string) (*
 			DurationStr: searchDuration(v.Duration), Time: v.PubDate, aid: v.AID,
 		})
 	}
-	c.markCollections(ctx, result.Items)
+	c.fillParts(ctx, result.Items)
 	return result, nil
 }
 

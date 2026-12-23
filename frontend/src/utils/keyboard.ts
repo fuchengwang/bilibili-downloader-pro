@@ -9,6 +9,8 @@ function topOverlay(): HTMLElement | undefined {
 export function handleGlobalKey(event: KeyboardEvent) {
   // 输入法选词时的按键不属于应用；下拉菜单等已处理过的也不再处理。
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+  // 视频全屏时，Esc 只用来退出全屏。
+  if (event.key === 'Escape' && (document.fullscreenElement || (document as any).webkitFullscreenElement)) return
   const overlay = topOverlay()
   const target = event.target as HTMLElement | null
 

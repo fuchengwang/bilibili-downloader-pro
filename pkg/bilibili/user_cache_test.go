@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -54,7 +55,8 @@ func TestUserProfileCacheRestoresLocallyAfterRestart(t *testing.T) {
 		t.Fatal("profile persistence changed credentials")
 	}
 	stat, err := os.Stat(c.cookiePath)
-	if err != nil || stat.Mode().Perm() != 0600 {
+	// Windows has no Unix permission bits; the file sits in the user's own profile there.
+	if err != nil || runtime.GOOS != "windows" && stat.Mode().Perm() != 0600 {
 		t.Fatalf("profile must retain private cookie-file permissions: %v", err)
 	}
 }

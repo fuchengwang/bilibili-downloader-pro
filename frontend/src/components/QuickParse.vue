@@ -11,17 +11,20 @@ import {
   Eye,
   Film,
   Download,
+  Play,
   Calendar,
   AlertCircle,
   UserRound
 } from 'lucide-vue-next'
 import AppSelect from './AppSelect.vue'
+import PreviewModal from './PreviewModal.vue'
 import { bilibili } from '../../wailsjs/go/models'
 import { ParseURL, GetPlaybackInfo, ReadClipboard } from '../../wailsjs/go/main/App'
 import { BrowserOpenURL } from '../../wailsjs/runtime/runtime'
 import { episodeURL, isPermissionError } from '../utils/episode-selection'
 
 const props = defineProps<{
+  active: boolean
   defaultQuality: string
   defaultCodec: string
   userInfo?: bilibili.UserInfo | null
@@ -257,6 +260,16 @@ function refreshQualities() {
   }
 }
 
+// 预览当前解析的视频；合集或课程没有指定某一集时从第一集开始。
+const previewing = ref<{ title: string, cover: string, url: string, parts: number } | null>(null)
+function openPreview() {
+  const detail = parsedDetail.value
+  if (!detail?.episodes?.length) return
+  previewing.value = { title: detail.collectionTitle || detail.title, cover: displayCover.value || '', url: sourceURL.value, parts: linkedEpisode.value?.partCount || 1 }
+}
+// 换了链接或离开本页，原来的预览就此结束。
+watch([parsedDetail, () => props.active], () => { previewing.value = null })
+
 defineExpose({
   setAndParse: (url: string) => {
     inputUrl.value = url
@@ -310,7 +323,7 @@ defineExpose({
     <!-- Video Result Card -->
     <div v-if="parsedDetail" class="result-card">
       <div class="card-left">
-        <div class="cover-wrapper">
+        <div class="cover-wrapper" role="button" tabindex="0" title="预览" aria-label="预览" @click="openPreview" @keydown.enter="openPreview">
           <img
             v-if="displayCover"
             :src="normalizeImg(displayCover)"
@@ -321,6 +334,7 @@ defineExpose({
           <div v-else class="cover-fallback">
             <Film :size="32" />
           </div>
+          <span class="cover-play" aria-hidden="true"><Play :size="20" fill="currentColor" /></span>
           <span v-if="displayDuration" class="duration-badge">{{ displayDuration }}</span>
           <span v-if="parsedDetail.isCollection" class="collection-badge">
             <Layers :size="11" />
@@ -427,6 +441,8 @@ defineExpose({
       </div>
       <button type="button" class="guest-login" @click="emit('open-login')">登录 B 站账号</button>
     </div>
+
+    <PreviewModal v-if="previewing && parsedDetail" :item="previewing" :load-detail="async () => parsedDetail!" @close="previewing = null" />
 
     <!-- Empty / Capability Cue -->
     <div v-if="!parsedDetail" class="capability-row">
@@ -608,7 +624,21 @@ defineExpose({
   min-width: 264px;
 }
 
+.cover-play {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  opacity: 0;
+  background: rgba(0, 0, 0, 0.3);
+  transition: opacity 0.12s;
+}
+.cover-play svg { box-sizing: content-box; padding: 13px 12px 13px 14px; border-radius: 50%; background: rgba(0, 0, 0, 0.5); }
+.cover-wrapper:hover .cover-play, .cover-wrapper:focus-visible .cover-play { opacity: 1; }
+
 .cover-wrapper {
+  cursor: pointer;
   position: relative;
   width: 100%;
   aspect-ratio: 16 / 10;

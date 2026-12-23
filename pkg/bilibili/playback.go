@@ -41,17 +41,17 @@ func playbackError(kind, detail string) *PlaybackError {
 		e.Message = "当前账号尚未获得该视频的购买观看权限"
 		e.Hint = "请在B站确认购买状态，或登录已购买的账号后重试。"
 	case "preview_only":
-		e.Message = "当前账号只能访问该视频的试看内容，无法下载完整视频"
+		e.Message = "当前账号只能访问该视频的试看内容，无法观看完整视频"
 		e.Hint = "请在B站确认完整观看权限后重试。"
 	case "region_restricted":
 		e.Message = "该视频在当前地区暂不可用"
 		e.Hint = "请在B站视频页查看地区限制。"
 	case "network":
-		e.Message = "连接B站失败，暂时无法获取下载地址"
+		e.Message = "连接B站失败，暂时无法获取播放地址"
 		e.Hint = "请检查网络后重试。"
 	default:
 		e.Kind = "unavailable"
-		e.Message = "暂时无法获取这个视频的下载地址"
+		e.Message = "暂时无法获取这个视频的播放地址"
 		e.Hint = "请稍后重试，或在B站检查是否能完整播放。"
 	}
 	return e

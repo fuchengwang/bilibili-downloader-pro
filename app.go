@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -45,6 +46,8 @@ type App struct {
 	windowReady      atomic.Bool
 	selectionDetails selectionCache[string, *bilibili.VideoDetail]
 	selectionParts   selectionCache[bilibili.EpisodeInfo, *bilibili.CollectionVideo]
+	previews         *downloader.PreviewReader
+	wasMaximised     bool
 }
 
 // NewApp creates a new App application struct
@@ -53,6 +56,7 @@ func NewApp(licenseClient licenseChecker) *App {
 		biliClient: bilibili.GetDefaultClient(),
 		cfgMgr:     config.GetManager(),
 		license:    licenseClient,
+		previews:   downloader.NewPreviewReader(),
 	}
 }
 
@@ -235,6 +239,61 @@ func (a *App) GetPlaybackInfo(bvid string, aid, cid, epid int64, isBangumi, isCh
 		return nil, err
 	}
 	return a.biliClient.GetPlaybackInfo(a.ctx, bvid, aid, cid, epid, isBangumi, isCheese), nil
+}
+
+// GetPreview 获取一集视频边下边播所需的地址
+func (a *App) GetPreview(bvid string, aid, cid, epid int64, isBangumi, isCheese bool) (*bilibili.PreviewInfo, error) {
+	if err := a.requireLicense(); err != nil {
+		return nil, err
+	}
+	ticket := a.previews.Begin()
+	info, err := a.biliClient.FetchPreview(a.ctx, bvid, aid, cid, epid, isBangumi, isCheese)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.previews.Open(a.ctx, a.biliClient, ticket, info); err != nil {
+		return nil, err
+	}
+	return info, nil
+}
+
+// ReadPreviewHead 读取界面无法直接读取的一路流的开头
+func (a *App) ReadPreviewHead(track string, indexStart, indexEnd int64) (*downloader.PreviewHead, error) {
+	if err := a.requireLicense(); err != nil {
+		return nil, err
+	}
+	return a.previews.Head(a.ctx, track, indexStart, indexEnd)
+}
+
+// ReadPreviewSegment 读取其中一段，返回 base64 数据
+func (a *App) ReadPreviewSegment(track string, from, to int64) (string, error) {
+	if err := a.requireLicense(); err != nil {
+		return "", err
+	}
+	return a.previews.Segment(a.ctx, track, from, to)
+}
+
+// ClosePreview 结束预览并丢弃播放授权
+func (a *App) ClosePreview() {
+	a.previews.Close()
+}
+
+// SetPreviewFullscreen 让窗口跟随预览全屏。Windows 的网页全屏只铺满软件窗口；Mac 由系统处理。
+func (a *App) SetPreviewFullscreen(on bool) {
+	if runtime.GOOS != "windows" || on == wailsRuntime.WindowIsFullscreen(a.ctx) {
+		return
+	}
+	if on {
+		a.wasMaximised = wailsRuntime.WindowIsMaximised(a.ctx)
+		wailsRuntime.WindowFullscreen(a.ctx)
+		return
+	}
+	wailsRuntime.WindowUnfullscreen(a.ctx)
+	if a.wasMaximised {
+		// 退回最大化时页面不会重新适应高度，底部会被裁掉，重新最大化一次才会更新
+		wailsRuntime.WindowUnmaximise(a.ctx)
+		wailsRuntime.WindowMaximise(a.ctx)
+	}
 }
 
 // AddDownloadTasks 添加一集或多集下载任务

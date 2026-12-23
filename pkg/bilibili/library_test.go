@@ -121,23 +121,23 @@ func TestPartSubtitle(t *testing.T) {
 	}
 }
 
-func TestCollectionMarks(t *testing.T) {
+func TestFillParts(t *testing.T) {
 	items := func() []LibraryItem {
 		return []LibraryItem{{aid: 1}, {aid: 2}, {aid: 1, Invalid: true}, {Title: "番剧"}}
 	}
 	marked := items()
-	libraryClient("", new(url.URL)).markCollections(context.Background(), marked)
-	if marked[0].CollectionID != 77 || marked[1].CollectionID != 0 || marked[3].CollectionID != 0 {
-		t.Fatalf("marks=%+v", marked)
+	libraryClient("", new(url.URL)).fillParts(context.Background(), marked)
+	if marked[0].Parts != 6 || marked[1].Parts != 0 || marked[3].Parts != 0 {
+		t.Fatalf("parts=%+v", marked)
 	}
 	// 查询失败时列表不受影响。
 	failing := &Client{cookieData: &CookieData{SessData: "session"}, httpClient: &http.Client{Transport: playurlTransport(func(r *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"code":-412,"message":"blocked"}`)), Request: r}, nil
 	})}}
 	plain := items()
-	failing.markCollections(context.Background(), plain)
-	if plain[0].CollectionID != 0 {
-		t.Fatal("failed lookup must leave items unmarked")
+	failing.fillParts(context.Background(), plain)
+	if plain[0].Parts != 0 {
+		t.Fatal("failed lookup must leave items as they are")
 	}
 }
 
@@ -156,7 +156,7 @@ func TestSiteVideos(t *testing.T) {
 	if err != nil || len(page.Items) != 1 || !page.HasMore || seen.Query().Get("keyword") != "猫 狗" || seen.Query().Get("w_rid") == "" {
 		t.Fatalf("page=%+v url=%v err=%v", page, seen.String(), err)
 	}
-	if got := page.Items[0]; got.Title != "猫 & 狗" || got.DurationStr != "01:15:05" || got.Parts != 6 || got.CollectionID != 77 {
+	if got := page.Items[0]; got.Title != "猫 & 狗" || got.DurationStr != "01:15:05" || got.Parts != 6 {
 		t.Fatalf("search=%+v", got)
 	}
 	if page, err = c.FetchSiteVideos(context.Background(), "猫 狗", "2"); err != nil || page.HasMore {

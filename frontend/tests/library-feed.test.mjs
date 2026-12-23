@@ -14,7 +14,7 @@ function load(name) {
   return module.exports
 }
 const { createLibraryFeed } = load('library-feed')
-const { downloadActions, accountQualities, usableQuality, batchRange, wholeCount, queueInOrder, groupTasks, libraryStatus, withTimeout } = load('library-download')
+const { downloadActions, ownVideo, accountQualities, usableQuality, batchRange, queueInOrder, groupTasks, libraryStatus, withTimeout } = load('library-download')
 const page = (keys, next, hasMore) => ({ items: keys.map(key => ({ key })), next, hasMore })
 const keys = feed => feed.items.value.map(item => item.key).join()
 
@@ -93,7 +93,7 @@ const collection = {
 
 test('download queues only the linked video of a collection with the preferred format', async () => {
   const c = harness()
-  assert.equal((await c.queueLibraryVideo(collection, 'one', '80')).tasks.length, 1)
+  assert.equal((await c.queueLibraryVideo(collection, 'one', '80')).length, 1)
   assert.equal(c.requests.length, 1)
   assert.equal(c.requests[0].episodes.join(), '20')
   assert.equal(c.requests[0].bvid, 'BV2')
@@ -123,34 +123,36 @@ test('the selector opens the whole collection under its own version', () => {
   assert.ok(c.opened[0][3] < 0)
 })
 
-const labels = (...args) => downloadActions(...args).map(a => a.count ? `${a.label} ${a.count}` : a.label).join('|')
+const labels = (...args) => downloadActions(...args).map(a => a.label).join('|')
 test('a menu appears only when there is something to decide', () => {
   const one = { type: 'normal', hasLinkedEpisode: true, defaultPage: 1, totalParts: 1, episodes: [{ page: 1, bvid: 'A' }] }
   assert.equal(labels(one), '')
   const parts = { ...one, defaultPage: 2, totalParts: 2, episodes: [{ page: 1, bvid: 'A' }, { page: 2, bvid: 'A' }] }
   assert.equal(labels(parts), '下载第 2 集|下载全部 2 集|选择集数…')
-  const season = { ...parts, collectionId: 9, defaultPage: 1, episodes: [{ page: 1, bvid: 'A' }, { page: 1, bvid: 'B' }] }
-  assert.equal(labels(season), '下载这个视频|下载整个合集 2|选择视频…')
-  assert.equal(labels(season, 3), '下载第 1 集|下载全部 3 集|下载整个合集 2|选择视频…')
   // 只收录一个视频的合集按普通多集视频处理
   const lone = { ...one, collectionId: 9, collectionVideos: { A: { parts: [{}, {}] } } }
   assert.equal(labels(lone, 2), '下载第 1 集|下载全部 2 集|选择集数…')
   assert.equal(labels({ ...parts, type: 'bangumi' }), '下载这一集|选择集数…')
 })
 
-test('a batch downloads what each row says, and whole collections only when asked', () => {
-  const range = (item, whole = false) => batchRange({ parts: 1, subtitle: '', collectionId: 0, ...item }, whole)
-  assert.equal(range({}, true), 'one')
-  assert.equal(range({ parts: 12 }), 'parts')
-  assert.equal(range({ parts: 12, subtitle: 'P3 第三集' }), 'one')
-  assert.equal(range({ collectionId: 7 }), 'one')
-  assert.equal(range({ collectionId: 7 }, true), 'all')
+test('a video on its own keeps its parts and drops the rest of its collection', () => {
+  const parts = { A: { parts: [{}, {}, {}] } }
+  const season = { type: 'normal', collectionId: 9, hasLinkedEpisode: true, defaultPage: 2, totalParts: 2, collectionTitle: '合集',
+    episodes: [{ page: 1, bvid: 'B' }, { page: 1, bvid: 'A' }], collectionVideos: parts }
+  const own = ownVideo(season)
+  assert.equal(own.episodes.map(ep => ep.bvid).join(), 'A')
+  assert.equal(own.collectionTitle, '合集') // 决定保存到哪个文件夹
+  assert.equal(labels(own, 3), '下载第 1 集|下载全部 3 集|选择集数…')
+  assert.equal(labels(own, 1), '') // 只有一集时直接下载
+  const plain = { ...season, collectionId: 0 }
+  assert.equal(ownVideo(plain), plain)
 })
 
-test('the total counts each collection once and waits for unknown sizes', () => {
-  const items = [{ collectionId: 0 }, { collectionId: 0 }, { collectionId: 7 }, { collectionId: 7 }]
-  assert.equal(wholeCount(items, new Map([[7, 348]])), 350)
-  assert.equal(wholeCount(items, new Map()), undefined)
+test('a batch downloads what each row says', () => {
+  const range = item => batchRange({ parts: 1, subtitle: '', ...item })
+  assert.equal(range({}), 'one')
+  assert.equal(range({ parts: 12 }), 'parts')
+  assert.equal(range({ parts: 12, subtitle: 'P3 第三集' }), 'one')
 })
 
 test('qualities above the account are disabled', () => {
@@ -166,7 +168,7 @@ test('qualities above the account are disabled', () => {
   assert.equal(usableQuality('120', false), '80') // 会员到期后回到能用的最高一档
 })
 
-test('all parts and whole collections are queued in one request', async () => {
+test('all parts of a video are queued in one request, inside a collection too', async () => {
   const c = harness()
   const multi = { type: 'normal', bvid: 'M', aid: 1, title: 'm', hasLinkedEpisode: true, defaultPage: 1, episodes: [{ cid: 1, page: 1 }, { cid: 2, page: 2 }] }
   await c.queueLibraryVideo(multi, 'parts', '80')
@@ -175,12 +177,9 @@ test('all parts and whole collections are queued in one request', async () => {
   const season = { ...multi, collectionId: 7, defaultPage: 2, episodes: [{ cid: 1, bvid: 'A' }, { cid: 5, bvid: 'B' }, { cid: 9, bvid: 'C' }],
     collectionVideos: { A: { bvid: 'A', parts: [{ cid: 1 }] } } }
   c.getCollectionVideoParts = async ep => { if (ep.bvid === 'C') throw Error('gone'); return { bvid: ep.bvid, parts: [{ cid: 5 }, { cid: 6 }] } }
-  const whole = await c.queueLibraryVideo(season, 'all', '80')
-  assert.equal(c.requests[1].episodes.join(), '1,5,6')
-  assert.equal(c.requests[1].nestedVideos.join(), 'A,B')
-  assert.equal(whole.skipped, 1)
   await c.queueLibraryVideo(season, 'parts', '80')
-  assert.equal(c.requests[2].episodes.join(), '5,6')
+  assert.equal(c.requests[1].episodes.join(), '5,6')
+  assert.equal(c.requests[1].nestedVideos.join(), 'B')
 })
 
 const list = count => Array.from({ length: count }, (_, i) => ({ key: String(i) }))
@@ -264,26 +263,6 @@ test('a downloaded row says which quality is on disk', () => {
   assert.equal(status([task({ qualityId: 116, qualityLabel: '1080P 60帧' })]).detail, '1080P 60帧')
   assert.equal(status([task(), task({ cid: 2, qualityId: 64, qualityLabel: '720P 高清' })], { parts: 2 }).detail, undefined)
   assert.equal(status([task()], { parts: 3 }).done, false)
-})
-
-test('a collection row counts the videos of its collection', () => {
-  const item = { url: 'https://www.bilibili.com/video/BVb', parts: 1, subtitle: '' }
-  const task = (bvid, cid, status = 'completed', progress = 100) => ({ bvid, epid: 0, cid, status, progress, outputPath: '/' + cid, qualityId: 80, qualityLabel: '1080P 高清' })
-  const status = tasks => libraryStatus(item, groupTasks(tasks), () => true, ['BVa', 'BVb', 'BVc'])
-  assert.equal(status([]), undefined)
-  // 只下了这一个视频，与普通视频一样
-  assert.deepEqual({ ...status([task('BVb', 1)]) }, { state: 'completed', label: '已下载', done: true, detail: '1080P' })
-  const others = status([task('BVa', 1)])
-  assert.equal(others.label, '合集已下载 1/3')
-  assert.equal(others.done, false)
-  assert.equal(status([task('BVa', 1), task('BVb', 2)]).detail, '1080P · 合集 2/3')
-  const busy = status([task('BVa', 1), task('BVb', 2), task('BVc', 3, 'downloading', 10)])
-  assert.equal(busy.label, '下载中 70%')
-  assert.equal(busy.detail, '合集 2/3')
-  assert.equal(busy.done, true)
-  assert.equal(status([task('BVa', 1), task('BVb', 2), task('BVc', 3)]).label, '合集已下载')
-  // 一个视频还有分集没下完时不算完成
-  assert.equal(status([task('BVa', 1), task('BVa', 4, 'paused', 0)]).detail, '合集 0/3')
 })
 
 test('the sidebar opens the page without a login window', () => {

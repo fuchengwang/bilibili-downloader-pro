@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import {
-  Search, X, Minus, LayoutList, List, ListChecks, Film, Download, Check, LoaderCircle, User as UserIcon
+  Search, X, Minus, LayoutList, List, ListChecks, Film, Download, Check, LoaderCircle, Play, User as UserIcon
 } from 'lucide-vue-next'
 import AppSelect from './AppSelect.vue'
+import PreviewModal from './PreviewModal.vue'
 import { bilibili, downloader } from '../../wailsjs/go/models'
 import { GetFavoriteFolders, GetFavorites, GetWatchHistory, GetSiteVideos, ParseURL, CheckHistoryFiles } from '../../wailsjs/go/main/App'
 import { createLibraryFeed } from '../utils/library-feed'
-import { accountQualities, batchRange, downloadActions, groupTasks, itemTaskKey, libraryStatus, queueInOrder, usableQuality, wholeCount, withTimeout, type DownloadRange, type LibraryStatus } from '../utils/library-download'
+import { accountQualities, batchRange, downloadActions, groupTasks, itemTaskKey, libraryStatus, ownVideo, queueInOrder, usableQuality, withTimeout, type DownloadRange, type LibraryStatus } from '../utils/library-download'
 import { toggleQueueTaskSelection } from '../utils/task-queue'
 
 const props = defineProps<{
@@ -15,7 +16,7 @@ const props = defineProps<{
   active: boolean
   viewMode: 'comfortable' | 'compact'
   tasks: downloader.DownloadTask[]
-  queueDetail: (detail: bilibili.VideoDetail, range: DownloadRange, quality: string) => Promise<{ tasks: downloader.DownloadTask[], skipped: number }>
+  queueDetail: (detail: bilibili.VideoDetail, range: DownloadRange, quality: string) => Promise<downloader.DownloadTask[]>
 }>()
 
 const emit = defineEmits<{
@@ -115,7 +116,10 @@ function exitSelection() {
 function handleRowClick(item: bilibili.LibraryItem, event: MouseEvent) {
   if (item.invalid) return
   if (!selectionMode.value) {
-    if ((event.target as HTMLElement).closest('.row-end, .pick-btn') || !(event.metaKey || event.ctrlKey || event.shiftKey)) return
+    // 点下载后按钮随即被状态替换，此时它已不在页面上，只有点击经过的路径还可靠。
+    if (event.composedPath().some(el => (el as Element).matches?.('.row-end, .pick-btn'))) return
+    if (event.timeStamp - menuDismissedAt < 400) return
+    if (!(event.metaKey || event.ctrlKey || event.shiftKey)) return openPreview(item)
     selectionMode.value = true
   }
   const next = toggleQueueTaskSelection(selected.value, selectable.value.map(i => i.key), item.key,
@@ -131,48 +135,22 @@ function toggleAll() {
 
 const selectedItems = computed(() => selectable.value.filter(item => selected.value.has(item.key)))
 
-// 合集的完整信息只读一次：列表显示后在后台读取，合集数量、下载状态和挑选都用它。
+// 同一视频的信息只读一次。列表只看视频本身，不涉及它所属的合集。
 const details = new Map<string, { expires: number, detail: Promise<bilibili.VideoDetail> }>()
 function detailOf(item: bilibili.LibraryItem) {
   const cached = details.get(item.url)
   if (cached && cached.expires > Date.now()) return cached.detail
-  const detail = withTimeout(ParseURL(item.url), 20)
+  const detail = withTimeout(ParseURL(item.url), 20).then(ownVideo)
   details.delete(item.url)
   details.set(item.url, { expires: Date.now() + 15 * 60_000, detail })
   if (details.size > 60) details.delete(details.keys().next().value!)
-  detail.then(value => {
-    if (value.collectionId) collectionVideos.value.set(value.collectionId, value.episodes.map(ep => ep.bvid))
-  }, () => { if (details.get(item.url)?.detail === detail) details.delete(item.url) })
+  detail.catch(() => { if (details.get(item.url)?.detail === detail) details.delete(item.url) })
   return detail
 }
 
-const collectionVideos = ref(new Map<number, string[]>()) // 合集编号对应的全部视频
-const collectionSizes = computed(() => new Map([...collectionVideos.value].map(([id, videos]) => [id, videos.length])))
-const triedCollections = new Set<number>()
-let sizing = false
-async function loadCollectionSizes() {
-  if (sizing) return
-  sizing = true
-  try {
-    for (;;) {
-      const next = props.active && items.value.find(item => item.collectionId && !collectionSizes.value.has(item.collectionId) && !triedCollections.has(item.collectionId))
-      if (!next) break
-      triedCollections.add(next.collectionId)
-      await detailOf(next).catch(() => {})
-    }
-  } finally {
-    sizing = false
-  }
-}
-watch([items, () => props.active], () => { void loadCollectionSizes() })
-
-// 只收录了一个视频的合集，对用户来说就是一个普通视频。
-const inCollection = (item: bilibili.LibraryItem) => !!item.collectionId && collectionSizes.value.get(item.collectionId) !== 1
-const videosOf = (item: bilibili.LibraryItem) => inCollection(item) ? collectionVideos.value.get(item.collectionId) || [] : []
-
 const taskGroups = computed(() => groupTasks(props.tasks))
 const finishedPaths = computed(() => JSON.stringify([...new Set(items.value.flatMap(item =>
-  [itemTaskKey(item.url), ...videosOf(item)].flatMap(key => taskGroups.value.get(key) || [])
+  (taskGroups.value.get(itemTaskKey(item.url)) || [])
     .filter(task => task.status === 'completed' && task.outputPath).map(task => task.outputPath)))]))
 const fileStates = ref<Record<string, string>>({})
 watch([finishedPaths, () => props.active], async ([list, active], _, onCleanup) => {
@@ -188,13 +166,13 @@ const statuses = computed(() => {
   const result = new Map<string, LibraryStatus>()
   for (const item of items.value) {
     const status = addingKeys.value.has(item.key) ? { state: 'adding' as const, label: '正在添加' }
-      : libraryStatus(item, taskGroups.value, path => (fileStates.value[path] ?? 'present') === 'present', videosOf(item))
+      : libraryStatus(item, taskGroups.value, path => (fileStates.value[path] ?? 'present') === 'present')
         || (failedKeys.value.has(item.key) ? { state: 'error' as const, label: '添加失败' } : undefined)
     if (status) result.set(item.key, status)
   }
   return result
 })
-// 正在下载或已经下载好的视频不再给下载按钮；合集里的其他视频从「合集」标签挑选。
+// 正在下载或已经下载好的视频不再给下载按钮。
 const canDownload = (item: bilibili.LibraryItem) => {
   const status = statuses.value.get(item.key)
   return !status?.done && !['adding', 'downloading', 'queued', 'paused'].includes(status?.state || '')
@@ -230,17 +208,10 @@ function addItems(list: bilibili.LibraryItem[], rangeFor: (item: bilibili.Librar
     addingKeys.value.add(item.key)
     failedKeys.value.delete(item.key)
   }
-  const queued = new Set<number>() // 几个视频同属一个合集时，合集只加入一次
-  let skipped = 0
   let reason = ''
   adding = adding.then(async () => {
     const outcome = await queueInOrder(waiting, async item => {
-      const range = plan.get(item.key)!
-      if (range === 'all' && queued.has(item.collectionId)) return []
-      const added = await withTimeout(props.queueDetail(await detailOf(item), range, chosenQuality), 60)
-      if (range === 'all') queued.add(item.collectionId)
-      skipped += added.skipped
-      return added.tasks
+      return withTimeout(props.queueDetail(await detailOf(item), plan.get(item.key)!, chosenQuality), 60)
     }, (item, error: any) => {
       addingKeys.value.delete(item.key)
       if (error) reason = error?.message || String(error)
@@ -248,7 +219,6 @@ function addItems(list: bilibili.LibraryItem[], rangeFor: (item: bilibili.Librar
     for (const item of waiting) addingKeys.value.delete(item.key)
     if (account !== accountId.value) return
     if (outcome.results.length) emit('queued', outcome.results)
-    if (skipped) emit('show-toast', `合集中有 ${skipped} 个视频读取失败，已跳过`, 'error')
     const added = new Set(outcome.added)
     const failed = waiting.filter(item => !added.has(item.key))
     for (const item of failed) failedKeys.value.set(item.key, reason)
@@ -256,12 +226,12 @@ function addItems(list: bilibili.LibraryItem[], rangeFor: (item: bilibili.Librar
   })
 }
 
-async function openSelector(item: bilibili.LibraryItem, parts = false) {
+async function openSelector(item: bilibili.LibraryItem) {
   if (openingKey.value) return
   openingKey.value = item.key
   try {
     const detail = await detailOf(item)
-    if (props.active) emit('open-selector', detail, quality.value, parts ? itemTaskKey(item.url) : '')
+    if (props.active) emit('open-selector', detail, quality.value, itemTaskKey(item.url))
   } catch (err: any) {
     emit('show-toast', '读取失败：' + (err?.message || err), 'error')
   } finally {
@@ -269,21 +239,20 @@ async function openSelector(item: bilibili.LibraryItem, parts = false) {
   }
 }
 
+const previewing = ref<bilibili.LibraryItem | null>(null)
+function openPreview(item: bilibili.LibraryItem) {
+  closeMenu()
+  previewing.value = item
+}
+watch(() => props.active, active => { if (!active) previewing.value = null })
+
 function handleBatchDownload(event: MouseEvent) {
   const list = selectedItems.value
   if (!list.length) return
   if (menu.value) return closeMenu()
   if (list.length === 1) return handleDownload(list[0], event)
-  const add = (whole: boolean) => {
-    exitSelection()
-    addItems(list, item => batchRange({ ...item, collectionId: inCollection(item) ? item.collectionId : 0 }, whole))
-  }
-  const collections = list.filter(inCollection)
-  if (!collections.length) return add(false)
-  return openMenu(event.currentTarget as HTMLElement, [
-    { label: '仅下载所选视频', count: list.length, run: () => add(false) },
-    { label: '包含所属合集', get count() { return wholeCount(list.map(item => ({ collectionId: inCollection(item) ? item.collectionId : 0 })), collectionSizes.value) }, run: () => add(true) },
-  ])
+  exitSelection()
+  addItems(list, batchRange)
 }
 
 let loadedAt = 0
@@ -391,13 +360,13 @@ function handleEscape(event: KeyboardEvent) {
 onMounted(() => window.addEventListener('keydown', handleEscape))
 onUnmounted(() => window.removeEventListener('keydown', handleEscape))
 
-// 普通视频点一次就下载；属于合集或有多集时，在按钮旁选要下哪些。
+// 普通视频点一次就下载；有多集时，在按钮旁选要下哪些。
 const openingKey = ref('')
 async function handleDownload(item: bilibili.LibraryItem, event: MouseEvent) {
   const button = event.currentTarget as HTMLElement
   const add = (range: DownloadRange) => { if (selectionMode.value) exitSelection(); addItems([item], () => range) }
   closeMenu()
-  if (!item.collectionId && item.parts <= 1 && item.url.includes('/video/')) return add('one')
+  if (item.parts <= 1 && item.url.includes('/video/')) return add('one')
   if (openingKey.value) return
   openingKey.value = item.key
   try {
@@ -406,10 +375,10 @@ async function handleDownload(item: bilibili.LibraryItem, event: MouseEvent) {
     if (detail.hasLinkedEpisode && !actions.length) return add('one')
     if (!props.active || !button.isConnected) return
     if (!actions.length) return emit('open-selector', detail, quality.value)
-    await openMenu(button, actions.map(({ value, label, count }) => ({ label, count, run: () => {
+    await openMenu(button, actions.map(({ value, label }) => ({ label, run: () => {
       if (value !== 'choose') return add(value)
       if (selectionMode.value) exitSelection()
-      emit('open-selector', detail, quality.value, inCollection(item) ? '' : itemTaskKey(item.url))
+      emit('open-selector', detail, quality.value, itemTaskKey(item.url))
     } })), item.key)
   } catch (err: any) {
     emit('show-toast', '读取失败：' + (err?.message || err), 'error')
@@ -435,8 +404,11 @@ function closeMenu() {
   for (const name of ['scroll', 'resize', 'pointerdown']) window.removeEventListener(name, handleMenuDismiss, true)
 }
 
+let menuDismissedAt = -Infinity // 点别处收起菜单时，这一下不再触发其他操作
 function handleMenuDismiss(event: Event) {
-  if (!(event.target instanceof Node && menuRef.value?.contains(event.target))) closeMenu()
+  if (event.target instanceof Node && menuRef.value?.contains(event.target)) return
+  if (event.type === 'pointerdown') menuDismissedAt = event.timeStamp
+  closeMenu()
 }
 
 function runMenuItem(item: MenuItem) {
@@ -530,17 +502,18 @@ function formatTime(seconds: number) {
           <button v-if="selectionMode" type="button" class="row-check" role="checkbox" :aria-checked="selected.has(item.key)" :aria-label="`选择 ${item.title}`" :disabled="item.invalid">
             <span class="check-box" :class="{ checked: selected.has(item.key) }"><Check v-if="selected.has(item.key)" :size="12" :stroke-width="3" /></span>
           </button>
-          <div v-if="viewMode !== 'compact'" class="cover-box">
+          <div v-if="viewMode !== 'compact'" class="cover-box" :title="item.invalid || selectionMode ? undefined : '预览'">
             <img v-if="item.cover && !item.invalid" :src="thumbnail(item.cover)" class="cover-img" loading="lazy" decoding="async" referrerpolicy="no-referrer" alt="" />
             <Film v-else :size="20" />
             <span v-if="item.durationStr && !item.invalid" class="duration-badge">{{ item.durationStr }}</span>
             <span v-if="statuses.get(item.key)?.done" class="cover-done" aria-hidden="true"><Check :size="15" :stroke-width="3" /></span>
+            <span v-if="!item.invalid && !selectionMode" class="cover-play" aria-hidden="true"><Play :size="16" fill="currentColor" /></span>
           </div>
           <div class="video-text">
-            <div class="video-title" :title="item.title"><button v-if="inCollection(item) && !item.invalid" type="button" class="collection-tag pick-btn" title="选择合集里的视频" @click.stop="openSelector(item)">合集</button><button v-if="item.parts > 1 && !item.invalid" type="button" class="collection-tag is-parts pick-btn" title="选择集数" @click.stop="openSelector(item, true)">分P</button>{{ item.title }}</div>
+            <div class="video-title" :title="item.title"><button v-if="item.parts > 1 && !item.invalid" type="button" class="parts-tag pick-btn" title="选择集数" @click.stop="openSelector(item)">分P</button><span v-if="item.invalid || selectionMode">{{ item.title }}</span><span v-else class="title-link" role="button" tabindex="0" @keydown.enter.self="openPreview(item)">{{ item.title }}</span></div>
             <div v-if="viewMode === 'compact'" class="video-columns">
               <span v-if="item.subtitle" class="video-sub" :title="item.subtitle">{{ item.subtitle }}</span>
-              <button v-else-if="item.parts > 1 && !item.invalid" type="button" class="parts-link pick-btn" title="选择集数" @click.stop="openSelector(item, true)">{{ partsText(item) }}</button>
+              <button v-else-if="item.parts > 1 && !item.invalid" type="button" class="parts-link pick-btn" title="选择集数" @click.stop="openSelector(item)">{{ partsText(item) }}</button>
               <span class="col-owner" :title="item.owner">{{ item.owner }}</span>
               <span class="col-duration">{{ item.invalid ? '' : item.durationStr }}</span>
               <span class="col-time" :class="{ 'is-covered': statuses.has(item.key) }">{{ formatTime(item.time) }}</span>
@@ -549,7 +522,7 @@ function formatTime(seconds: number) {
               <span v-if="item.owner" class="video-owner">{{ item.owner }}</span>
               <span v-if="item.time">{{ formatTime(item.time) }}</span>
               <span v-if="item.subtitle" class="video-sub" :title="item.subtitle">{{ item.subtitle }}</span>
-              <button v-else-if="item.parts > 1 && !item.invalid" type="button" class="parts-link pick-btn" title="选择集数" @click.stop="openSelector(item, true)">{{ partsText(item) }}</button>
+              <button v-else-if="item.parts > 1 && !item.invalid" type="button" class="parts-link pick-btn" title="选择集数" @click.stop="openSelector(item)">{{ partsText(item) }}</button>
             </div>
           </div>
           <span v-if="item.invalid && viewMode !== 'compact'" class="invalid-text">已失效</span>
@@ -578,6 +551,7 @@ function formatTime(seconds: number) {
       <div v-else-if="done" class="list-status">没有更多了</div>
       <div ref="sentinel" class="list-end" aria-hidden="true"></div>
 
+      <PreviewModal v-if="previewing" :key="previewing.key" :item="previewing" :load-detail="() => detailOf(previewing!)" @close="previewing = null" />
       <Teleport to="body">
         <div v-if="menu" ref="menuRef" class="download-menu" role="menu" :style="menu.style">
           <button v-for="entry in menu.items" :key="entry.label" type="button" role="menuitem" @click="runMenuItem(entry)"><span>{{ entry.label }}</span><span v-if="entry.count" class="menu-count">{{ entry.count }}</span></button>
@@ -815,14 +789,14 @@ function formatTime(seconds: number) {
   color: var(--text-primary);
 }
 
-.collection-tag {
+.parts-tag {
   display: inline-block;
   height: auto;
   margin-right: 7px;
   padding: 0 5px;
   border-radius: 4px;
-  background: var(--episode-selected-bg);
-  color: var(--bili-pink);
+  background: var(--neutral-08);
+  color: var(--text-secondary);
   font-size: 10.5px;
   font-weight: 600;
   line-height: 16px;
@@ -830,9 +804,7 @@ function formatTime(seconds: number) {
   font-variant-numeric: tabular-nums;
 }
 
-.collection-tag:hover { background: var(--bili-pink); color: #fff; }
-.collection-tag.is-parts { background: var(--neutral-08); color: var(--text-secondary); }
-.collection-tag.is-parts:hover { background: var(--text-secondary); color: var(--bg-card); }
+.parts-tag:hover { background: var(--text-secondary); color: var(--bg-card); }
 
 .video-meta {
   display: flex;
@@ -861,6 +833,21 @@ function formatTime(seconds: number) {
   color: #fff;
 }
 .cover-done svg { box-sizing: content-box; padding: 5px; border-radius: 50%; background: #0d8a61; }
+/* 鼠标移到一行上时，封面露出播放图标。 */
+.cover-play {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.38);
+  color: #fff;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.video-row:not(.is-invalid) { cursor: pointer; }
+.video-row:hover .cover-play { opacity: 1; }
+.video-row:hover .cover-done:has(~ .cover-play) { opacity: 0; }
+.title-link:focus-visible { outline: 2px solid var(--bili-pink); outline-offset: 2px; border-radius: 3px; }
 .is-done .video-title { color: var(--text-secondary); }
 
 /* The status keeps its place; the button appears to its left. */
@@ -937,6 +924,7 @@ function formatTime(seconds: number) {
 .is-compact .is-completed .status-main { height: 20px; }
 /* A labelled row gives up its time and length columns to the label. */
 .is-compact .video-row:has(.has-status) .col-duration { visibility: hidden; }
+.is-compact .download-btn { transition: none; } /* 与日期同时切换，避免重叠 */
 .is-compact .col-time.is-covered,
 .is-compact .video-row:hover .col-time,
 .is-compact .video-row.is-busy .col-time,

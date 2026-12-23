@@ -757,6 +757,12 @@ func copyOrRenameContext(ctx context.Context, src, dst string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	// Windows 会让目录直接替换同名文件，必须在重命名之前拦下。
+	if info, err := os.Stat(src); err != nil {
+		return err
+	} else if !info.Mode().IsRegular() {
+		return fmt.Errorf("源文件不是普通文件: %s", src)
+	}
 	// 1. 同卷时优先直接原子重命名。Unix 上这一步也能原子覆盖已有目标，
 	// Windows 上目标被占用或跨卷时则进入下面的事务性复制路径。
 	if err := os.Rename(src, dst); err == nil {

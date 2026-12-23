@@ -52,6 +52,15 @@ func TestCoreDownloadEntryPointsRejectUnlicensedCalls(t *testing.T) {
 	if _, err := app.GetWatchHistory("", ""); err == nil {
 		t.Fatal("GetWatchHistory should reject an unlicensed call")
 	}
+	if _, err := app.GetPreview("", 0, 0, 0, false, false); err == nil {
+		t.Fatal("GetPreview should reject an unlicensed call")
+	}
+	if _, err := app.ReadPreviewHead("", 0, 0); err == nil {
+		t.Fatal("ReadPreviewHead should reject an unlicensed call")
+	}
+	if _, err := app.ReadPreviewSegment("", 0, 0); err == nil {
+		t.Fatal("ReadPreviewSegment should reject an unlicensed call")
+	}
 	if _, err := app.GetSiteVideos("", ""); err == nil {
 		t.Fatal("GetSiteVideos should reject an unlicensed call")
 	}
