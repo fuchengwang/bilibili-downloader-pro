@@ -26,6 +26,9 @@ static void setAppAppearance(int mode) {
 }
 */
 import "C"
+import "github.com/wailsapp/wails/v2/pkg/options"
+
+func prepareNativeWindowBackground(string, *options.RGBA) {}
 
 func applyNativeWindowAppearance(theme string) {
 	mode := 0

@@ -7,7 +7,7 @@ import ts from 'typescript'
 import { createSSRApp, ref, watch } from 'vue'
 
 const vueRequire = createRequire(import.meta.resolve('vue/package.json'))
-const { compileTemplate } = vueRequire('@vue/compiler-sfc')
+const { compileStyle, compileTemplate } = vueRequire('@vue/compiler-sfc')
 const { renderToString } = vueRequire('@vue/server-renderer')
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8')
@@ -93,6 +93,19 @@ test('live desktop HTML takes its platform from Wails', async () => {
   vm.runInContext(themeCode, context)
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(root.dataset.platform, 'windows')
+})
+
+test('the Windows header paints an opaque surface under the native caption', () => {
+  const header = readFileSync(new URL('../src/components/Header.vue', import.meta.url), 'utf8')
+  const style = compileStyle({
+    source: header.match(/<style scoped>([\s\S]*?)<\/style>/)[1],
+    filename: 'Header.vue', id: 'startup-header', scoped: true,
+  })
+  assert.deepEqual(style.errors, [])
+  const windowsRule = style.code.match(/:root\[data-platform=['"]windows['"]\] \.app-header\s*\{([^}]*)\}/)
+  assert.ok(windowsRule)
+  assert.match(windowsRule[1], /background:\s*var\(--bg-app\)/)
+  assert.match(windowsRule[1], /backdrop-filter:\s*none/)
 })
 
 const app = readFileSync(new URL('../src/App.vue', import.meta.url), 'utf8')

@@ -3,10 +3,14 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"sync"
 	"syscall"
 	"unsafe"
+
+	"github.com/wailsapp/wails/v2/pkg/options"
+	"golang.org/x/sys/windows/registry"
 )
 
 const (
@@ -41,6 +45,28 @@ var (
 	enumCallbackOnce       sync.Once
 	enumWindowCallbackPtr  uintptr
 )
+
+func prepareNativeWindowBackground(theme string, background *options.RGBA) {
+	if theme == "system" {
+		// Resolve the same Windows setting used by Wails for its caption.
+		// Windows defaults to light when this registry value is unavailable.
+		light := true
+		if key, err := registry.OpenKey(registry.CURRENT_USER, `SOFTWARE\Microsoft\Windows\CurrentVersion\Themes\Personalize`, registry.QUERY_VALUE); err == nil {
+			value, _, err := key.GetIntegerValue("AppsUseLightTheme")
+			_ = key.Close()
+			if err == nil {
+				light = value != 0
+			}
+		}
+		if light {
+			*background = options.RGBA{R: 245, G: 245, B: 247, A: 255}
+		}
+	}
+	// WebView2 reads this at controller creation. Setting the background
+	// through the controller after creation can leave its initial white paint.
+	_ = os.Setenv("WEBVIEW2_DEFAULT_BACKGROUND_COLOR",
+		fmt.Sprintf("%02X%02X%02X%02X", background.A, background.R, background.G, background.B))
+}
 
 func colorRef(r, g, b uint8) uint32 {
 	return uint32(r) | uint32(g)<<8 | uint32(b)<<16

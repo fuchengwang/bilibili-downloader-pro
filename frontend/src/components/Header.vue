@@ -53,6 +53,13 @@ const emit = defineEmits<{
   flex-shrink: 0;
 }
 
+:global(:root[data-platform='windows'] .app-header) {
+  /* The header sits above the scroll area. An opaque surface avoids sampling
+     across the WebView's top edge under the native caption. */
+  background: var(--bg-app);
+  backdrop-filter: none;
+}
+
 .header-left {
   display: flex;
   align-items: center;

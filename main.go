@@ -74,7 +74,8 @@ func main() {
 	darkTitleBar := windows.RGB(24, 24, 29)
 	darkTitleBarInactive := windows.RGB(20, 20, 25)
 	darkBorder := windows.RGB(44, 44, 52)
-	switch app.cfgMgr.Get().Theme {
+	startupTheme := app.cfgMgr.Get().Theme
+	switch startupTheme {
 	case "midnight":
 		background = &options.RGBA{R: 12, G: 14, B: 20, A: 255}
 		darkTitleBar = windows.RGB(24, 29, 41)
@@ -88,6 +89,7 @@ func main() {
 		appearance = mac.DefaultAppearance
 		windowsTheme = windows.SystemDefault
 	}
+	prepareNativeWindowBackground(startupTheme, background)
 	err = wails.Run(&options.App{
 		Title:            "BBDown Pro",
 		Width:            1140,
