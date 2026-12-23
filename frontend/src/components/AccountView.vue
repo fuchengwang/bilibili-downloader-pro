@@ -1,45 +1,56 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import {
-  Search, X, Minus, LayoutList, List, LogOut, Film, Crown, Coins, Sparkles, Download, Check, LoaderCircle, User as UserIcon
+  Search, X, Minus, LayoutList, List, ListChecks, Film, Download, Check, LoaderCircle, User as UserIcon
 } from 'lucide-vue-next'
 import AppSelect from './AppSelect.vue'
 import { bilibili, downloader } from '../../wailsjs/go/models'
-import { GetFavoriteFolders, GetFavorites, GetWatchHistory, Logout, ParseURL } from '../../wailsjs/go/main/App'
+import { GetFavoriteFolders, GetFavorites, GetWatchHistory, GetSiteVideos, ParseURL, CheckHistoryFiles } from '../../wailsjs/go/main/App'
 import { createLibraryFeed } from '../utils/library-feed'
-import { accountQualities, batchRange, downloadActions, queueInOrder, usableQuality, wholeCount, type DownloadRange } from '../utils/library-download'
+import { accountQualities, batchRange, downloadActions, groupTasks, itemTaskKey, libraryStatus, queueInOrder, usableQuality, wholeCount, withTimeout, type DownloadRange, type LibraryStatus } from '../utils/library-download'
 import { toggleQueueTaskSelection } from '../utils/task-queue'
 
 const props = defineProps<{
   userInfo: bilibili.UserInfo | null
   active: boolean
   viewMode: 'comfortable' | 'compact'
+  tasks: downloader.DownloadTask[]
   queueDetail: (detail: bilibili.VideoDetail, range: DownloadRange, quality: string) => Promise<{ tasks: downloader.DownloadTask[], skipped: number }>
 }>()
 
 const emit = defineEmits<{
   (e: 'open-login'): void
   (e: 'update:view-mode', mode: 'comfortable' | 'compact'): void
-  (e: 'logout-success'): void
-  (e: 'open-selector', detail: bilibili.VideoDetail, quality: string): void
+  (e: 'open-selector', detail: bilibili.VideoDetail, quality: string, video?: string): void
+  (e: 'cancel-tasks', ids: string[]): void
+  (e: 'open-tasks', tab: 'queue' | 'history'): void
   (e: 'queued', tasks: downloader.DownloadTask[]): void
   (e: 'session-expired'): void
   (e: 'show-toast', msg: string, type: 'success' | 'error' | 'info'): void
 }>()
 
 const ALL_FOLDERS = 0
-const source = ref<'favorites' | 'history'>('favorites')
+type Source = 'favorites' | 'history' | 'site'
+const sources: Array<{ value: Source, label: string, search: string }> = [
+  { value: 'site', label: '全站', search: '搜索全站视频' },
+  { value: 'favorites', label: '收藏', search: '搜索收藏' },
+  { value: 'history', label: '历史', search: '搜索历史' },
+]
+const source = ref<Source>('site')
 const keyword = ref('')
 const query = ref('') // 已提交的关键词，输入停顿后更新
 const folders = ref<bilibili.FavoriteFolder[]>([])
 const folderId = ref(0)
 const searchFolder = ref(ALL_FOLDERS)
-const busyKey = ref('')
-const addedKeys = ref(new Set<string>())
+const addingKeys = ref(new Set<string>())
+const failedKeys = ref(new Map<string, string>())
+const searchInput = ref<HTMLInputElement | null>(null)
 const root = ref<HTMLElement | null>(null)
 const sentinel = ref<HTMLElement | null>(null)
 
 const accountId = computed(() => props.userInfo?.isLogin ? props.userInfo.mid : 0)
+const needsLogin = computed(() => source.value !== 'site' && !accountId.value)
+const ready = computed(() => source.value === 'site' ? !!query.value : !!accountId.value) // 全站不需要登录，搜索后才有内容
 const isVip = computed(() => props.userInfo?.vipStatus === 1)
 
 const folderOptions = computed(() => [
@@ -51,6 +62,7 @@ const selectedFolder = computed(() => query.value ? searchFolder.value : folderI
 
 let foldersStale = true
 const feed = createLibraryFeed<bilibili.LibraryItem>(async cursor => {
+  if (source.value === 'site') return GetSiteVideos(query.value, cursor)
   if (source.value === 'history') return GetWatchHistory(query.value, cursor)
   if (foldersStale) {
     const owner = accountId.value
@@ -79,8 +91,8 @@ const menuRef = ref<HTMLElement | null>(null)
 const QUALITY_KEY = 'bbdown-library-quality'
 const savedQuality = ref('')
 try { savedQuality.value = localStorage.getItem(QUALITY_KEY) || '' } catch { /* 仅在本次使用中生效 */ }
-const qualityOptions = computed(() => accountQualities(isVip.value))
-const quality = computed(() => usableQuality(savedQuality.value, isVip.value))
+const qualityOptions = computed(() => accountQualities(isVip.value, !!accountId.value))
+const quality = computed(() => usableQuality(savedQuality.value, isVip.value, !!accountId.value))
 function changeQuality(value: string | number) {
   savedQuality.value = String(value)
   try { localStorage.setItem(QUALITY_KEY, savedQuality.value) } catch { /* 同上 */ }
@@ -88,17 +100,12 @@ function changeQuality(value: string | number) {
 
 const selectionMode = ref(false)
 const selected = ref(new Set<string>())
-const batchProgress = ref<{ done: number, total: number } | null>(null)
 let anchorKey: string | null = null
-let batchRun = 0
 
 const selectable = computed(() => items.value.filter(item => !item.invalid))
 const allSelected = computed(() => selected.value.size > 0 && selected.value.size === selectable.value.length)
 
-// 退出多选同时停止尚未加入的批量下载
 function exitSelection() {
-  batchRun++
-  batchProgress.value = null
   selectionMode.value = false
   selected.value = new Set()
   closeMenu()
@@ -106,9 +113,9 @@ function exitSelection() {
 }
 
 function handleRowClick(item: bilibili.LibraryItem, event: MouseEvent) {
-  if (item.invalid || batchProgress.value) return
+  if (item.invalid) return
   if (!selectionMode.value) {
-    if ((event.target as HTMLElement).closest('.row-actions') || !(event.metaKey || event.ctrlKey || event.shiftKey)) return
+    if ((event.target as HTMLElement).closest('.row-end, .pick-btn') || !(event.metaKey || event.ctrlKey || event.shiftKey)) return
     selectionMode.value = true
   }
   const next = toggleQueueTaskSelection(selected.value, selectable.value.map(i => i.key), item.key,
@@ -124,71 +131,166 @@ function toggleAll() {
 
 const selectedItems = computed(() => selectable.value.filter(item => selected.value.has(item.key)))
 
-// 勾选时就查好合集有多少个视频，点下载时数字已经在了；查不到就不显示。
-const collectionSizes = ref(new Map<number, number>())
-let sizing = false
-watch(selectedItems, async () => {
-  if (sizing) return
-  sizing = true
-  const tried = new Set<number>()
-  for (;;) {
-    const next = selectedItems.value.find(item => item.collectionId && !collectionSizes.value.has(item.collectionId) && !tried.has(item.collectionId))
-    if (!next) break
-    tried.add(next.collectionId)
-    const detail = await ParseURL(next.url).catch(() => null)
-    if (detail?.collectionId) collectionSizes.value.set(next.collectionId, detail.episodes.length)
-  }
-  sizing = false
-})
-
-// 勾选里带合集时才需要问一句，其余情况点一次就下载。
-function handleBatchDownload(event: MouseEvent) {
-  if (batchProgress.value || !selected.value.size) return
-  if (!selectedItems.value.some(item => item.collectionId)) return void downloadSelected(false)
-  if (menu.value) return closeMenu()
-  return openMenu(event.currentTarget as HTMLElement, '', [
-    { label: '仅下载所选视频', count: selected.value.size, run: () => void downloadSelected(false) },
-    { label: '包含所属合集', get count() { return wholeCount(selectedItems.value, collectionSizes.value) }, run: () => void downloadSelected(true) },
-  ])
+// 合集的完整信息只读一次：列表显示后在后台读取，合集数量、下载状态和挑选都用它。
+const details = new Map<string, { expires: number, detail: Promise<bilibili.VideoDetail> }>()
+function detailOf(item: bilibili.LibraryItem) {
+  const cached = details.get(item.url)
+  if (cached && cached.expires > Date.now()) return cached.detail
+  const detail = withTimeout(ParseURL(item.url), 20)
+  details.delete(item.url)
+  details.set(item.url, { expires: Date.now() + 15 * 60_000, detail })
+  if (details.size > 60) details.delete(details.keys().next().value!)
+  detail.then(value => {
+    if (value.collectionId) collectionVideos.value.set(value.collectionId, value.episodes.map(ep => ep.bvid))
+  }, () => { if (details.get(item.url)?.detail === detail) details.delete(item.url) })
+  return detail
 }
 
-async function downloadSelected(wholeCollections: boolean) {
-  if (batchProgress.value || !selected.value.size) return
-  const run = ++batchRun
-  const list = selectedItems.value
-  const queued = new Set<number>() // 几个视频同属一个合集时，合集只加入一次
-  batchProgress.value = { done: 0, total: list.length }
-  let skipped = 0
+const collectionVideos = ref(new Map<number, string[]>()) // 合集编号对应的全部视频
+const collectionSizes = computed(() => new Map([...collectionVideos.value].map(([id, videos]) => [id, videos.length])))
+const triedCollections = new Set<number>()
+let sizing = false
+async function loadCollectionSizes() {
+  if (sizing) return
+  sizing = true
+  try {
+    for (;;) {
+      const next = props.active && items.value.find(item => item.collectionId && !collectionSizes.value.has(item.collectionId) && !triedCollections.has(item.collectionId))
+      if (!next) break
+      triedCollections.add(next.collectionId)
+      await detailOf(next).catch(() => {})
+    }
+  } finally {
+    sizing = false
+  }
+}
+watch([items, () => props.active], () => { void loadCollectionSizes() })
+
+// 只收录了一个视频的合集，对用户来说就是一个普通视频。
+const inCollection = (item: bilibili.LibraryItem) => !!item.collectionId && collectionSizes.value.get(item.collectionId) !== 1
+const videosOf = (item: bilibili.LibraryItem) => inCollection(item) ? collectionVideos.value.get(item.collectionId) || [] : []
+
+const taskGroups = computed(() => groupTasks(props.tasks))
+const finishedPaths = computed(() => JSON.stringify([...new Set(items.value.flatMap(item =>
+  [itemTaskKey(item.url), ...videosOf(item)].flatMap(key => taskGroups.value.get(key) || [])
+    .filter(task => task.status === 'completed' && task.outputPath).map(task => task.outputPath)))]))
+const fileStates = ref<Record<string, string>>({})
+watch([finishedPaths, () => props.active], async ([list, active], _, onCleanup) => {
+  const paths: string[] = JSON.parse(list)
+  if (!active || !paths.length) return
+  let current = true
+  onCleanup(() => { current = false })
+  const states = await CheckHistoryFiles(paths).catch(() => null)
+  if (current && states) fileStates.value = states
+})
+
+const statuses = computed(() => {
+  const result = new Map<string, LibraryStatus>()
+  for (const item of items.value) {
+    const status = addingKeys.value.has(item.key) ? { state: 'adding' as const, label: '正在添加' }
+      : libraryStatus(item, taskGroups.value, path => (fileStates.value[path] ?? 'present') === 'present', videosOf(item))
+        || (failedKeys.value.has(item.key) ? { state: 'error' as const, label: '添加失败' } : undefined)
+    if (status) result.set(item.key, status)
+  }
+  return result
+})
+// 正在下载或已经下载好的视频不再给下载按钮；合集里的其他视频从「合集」标签挑选。
+const canDownload = (item: bilibili.LibraryItem) => {
+  const status = statuses.value.get(item.key)
+  return !status?.done && !['adding', 'downloading', 'queued', 'paused'].includes(status?.state || '')
+}
+
+const canCancel = (item: bilibili.LibraryItem) => ['downloading', 'queued', 'paused'].includes(statuses.value.get(item.key)?.state || '')
+
+// 一个任务点一下就取消；一行里有多个任务时先写明数量，避免误点全部取消。
+function handleCancel(item: bilibili.LibraryItem, event: MouseEvent) {
+  if (event.detail > 1) return
+  const ids = statuses.value.get(item.key)?.pending || []
+  if (menu.value) return closeMenu()
+  if (ids.length <= 1) return emit('cancel-tasks', ids)
+  void openMenu(event.currentTarget as HTMLElement, [{ label: '取消全部下载', count: ids.length, run: () => emit('cancel-tasks', ids) }], item.key)
+}
+
+// 双击「下载」时，第二下会落在刚出现的状态上，不应跳走。
+function openStatus(item: bilibili.LibraryItem, event: MouseEvent) {
+  if (event.detail > 1) return
+  const state = statuses.value.get(item.key)?.state
+  if (state === 'adding' || failedKeys.value.has(item.key)) return
+  emit('open-tasks', state === 'completed' || state === 'partial' ? 'history' : 'queue')
+}
+
+// 选好即离开多选，由每一行显示自己的进展；多次点击依次加入，保持先后顺序。
+let adding: Promise<unknown> = Promise.resolve()
+function addItems(list: bilibili.LibraryItem[], rangeFor: (item: bilibili.LibraryItem) => DownloadRange) {
+  const waiting = list.filter(item => !addingKeys.value.has(item.key))
+  const account = accountId.value
   const chosenQuality = quality.value
-  const outcome = await queueInOrder(list, async item => {
-    if (wholeCollections && queued.has(item.collectionId)) return []
-    const added = await props.queueDetail(await ParseURL(item.url), batchRange(item, wholeCollections), chosenQuality)
-    skipped += added.skipped
-    if (item.collectionId) queued.add(item.collectionId)
-    return added.tasks
-  },
-    done => { if (run === batchRun) batchProgress.value = { done, total: list.length } },
-    () => run !== batchRun)
-  if (outcome.added.length) {
-    addedKeys.value = new Set([...addedKeys.value, ...outcome.added])
-    emit('queued', outcome.results)
+  const plan = new Map(waiting.map(item => [item.key, rangeFor(item)]))
+  for (const item of waiting) {
+    addingKeys.value.add(item.key)
+    failedKeys.value.delete(item.key)
+  }
+  const queued = new Set<number>() // 几个视频同属一个合集时，合集只加入一次
+  let skipped = 0
+  let reason = ''
+  adding = adding.then(async () => {
+    const outcome = await queueInOrder(waiting, async item => {
+      const range = plan.get(item.key)!
+      if (range === 'all' && queued.has(item.collectionId)) return []
+      const added = await withTimeout(props.queueDetail(await detailOf(item), range, chosenQuality), 60)
+      if (range === 'all') queued.add(item.collectionId)
+      skipped += added.skipped
+      return added.tasks
+    }, (item, error: any) => {
+      addingKeys.value.delete(item.key)
+      if (error) reason = error?.message || String(error)
+    }, () => account !== accountId.value)
+    for (const item of waiting) addingKeys.value.delete(item.key)
+    if (account !== accountId.value) return
+    if (outcome.results.length) emit('queued', outcome.results)
     if (skipped) emit('show-toast', `合集中有 ${skipped} 个视频读取失败，已跳过`, 'error')
+    const added = new Set(outcome.added)
+    const failed = waiting.filter(item => !added.has(item.key))
+    for (const item of failed) failedKeys.value.set(item.key, reason)
+    if (failed.length) emit('show-toast', failed.length === 1 ? `添加失败：${reason}` : `${failed.length} 个添加失败：${reason}`, 'error')
+  })
+}
+
+async function openSelector(item: bilibili.LibraryItem, parts = false) {
+  if (openingKey.value) return
+  openingKey.value = item.key
+  try {
+    const detail = await detailOf(item)
+    if (props.active) emit('open-selector', detail, quality.value, parts ? itemTaskKey(item.url) : '')
+  } catch (err: any) {
+    emit('show-toast', '读取失败：' + (err?.message || err), 'error')
+  } finally {
+    openingKey.value = ''
   }
-  if (run !== batchRun) return
-  batchProgress.value = null
-  const added = new Set(outcome.added)
-  selected.value = new Set(list.map(item => item.key).filter(key => !added.has(key)))
-  if (outcome.failed) {
-    emit('show-toast', outcome.aborted ? '连续添加失败，已停止，未添加的仍保持勾选' : `${outcome.failed} 个添加失败，仍保持勾选，可重试`, 'error')
-  } else {
+}
+
+function handleBatchDownload(event: MouseEvent) {
+  const list = selectedItems.value
+  if (!list.length) return
+  if (menu.value) return closeMenu()
+  if (list.length === 1) return handleDownload(list[0], event)
+  const add = (whole: boolean) => {
     exitSelection()
+    addItems(list, item => batchRange({ ...item, collectionId: inCollection(item) ? item.collectionId : 0 }, whole))
   }
+  const collections = list.filter(inCollection)
+  if (!collections.length) return add(false)
+  return openMenu(event.currentTarget as HTMLElement, [
+    { label: '仅下载所选视频', count: list.length, run: () => add(false) },
+    { label: '包含所属合集', get count() { return wholeCount(list.map(item => ({ collectionId: inCollection(item) ? item.collectionId : 0 })), collectionSizes.value) }, run: () => add(true) },
+  ])
 }
 
 let loadedAt = 0
 function reload() {
   loadedAt = Date.now()
-  void feed.reset()
+  if (ready.value) void feed.reset()
+  else feed.clear()
 }
 
 let searchTimer: ReturnType<typeof setTimeout> | undefined
@@ -205,12 +307,13 @@ watch(keyword, () => {
   searchTimer = setTimeout(submitSearch, 400)
 })
 
-function switchSource(next: 'favorites' | 'history') {
+function switchSource(next: Source) {
   if (source.value === next) return refresh() // 再点一次当前标签即刷新
   clearTimeout(searchTimer)
   query.value = keyword.value.trim()
   source.value = next
   reload()
+  if (next === 'site') searchInput.value?.focus()
 }
 
 function changeFolder(value: string | number) {
@@ -220,8 +323,8 @@ function changeFolder(value: string | number) {
 }
 
 function refresh() {
-  if (loading.value || !accountId.value) return
-  addedKeys.value = new Set()
+  if (loading.value || !ready.value) return
+  failedKeys.value.clear()
   foldersStale = true
   scroller()?.scrollTo({ top: 0 })
   reload()
@@ -235,9 +338,10 @@ watch(accountId, id => {
   folderId.value = 0
   searchFolder.value = ALL_FOLDERS
   keyword.value = query.value = ''
-  addedKeys.value = new Set()
+  addingKeys.value.clear()
+  failedKeys.value.clear()
   exitSelection()
-  if (id) reload()
+  if (ready.value) reload()
 }, { immediate: true })
 
 watch(error, message => {
@@ -255,9 +359,10 @@ function observeEnd() {
 }
 onMounted(() => {
   observer = new IntersectionObserver(entries => {
-    if (entries.some(entry => entry.isIntersecting)) void feed.loadMore()
+    if (ready.value && entries.some(entry => entry.isIntersecting)) void feed.loadMore()
   }, { root: scroller(), rootMargin: '0px 0px 400px 0px' })
   observeEnd()
+  if (source.value === 'site') searchInput.value?.focus()
 })
 onUnmounted(() => {
   clearTimeout(searchTimer)
@@ -281,48 +386,39 @@ watch(() => props.active, async active => {
 function handleEscape(event: KeyboardEvent) {
   if (event.key !== 'Escape' || event.defaultPrevented || !props.active) return
   if (menu.value) closeMenu()
-  else if (selectionMode.value && !batchProgress.value) exitSelection()
+  else if (selectionMode.value) exitSelection()
 }
 onMounted(() => window.addEventListener('keydown', handleEscape))
 onUnmounted(() => window.removeEventListener('keydown', handleEscape))
 
-async function runForItem(item: bilibili.LibraryItem, action: () => Promise<void>) {
-  if (busyKey.value) return
-  busyKey.value = item.key
+// 普通视频点一次就下载；属于合集或有多集时，在按钮旁选要下哪些。
+const openingKey = ref('')
+async function handleDownload(item: bilibili.LibraryItem, event: MouseEvent) {
+  const button = event.currentTarget as HTMLElement
+  const add = (range: DownloadRange) => { if (selectionMode.value) exitSelection(); addItems([item], () => range) }
+  closeMenu()
+  if (!item.collectionId && item.parts <= 1 && item.url.includes('/video/')) return add('one')
+  if (openingKey.value) return
+  openingKey.value = item.key
   try {
-    await action()
+    const detail = await detailOf(item)
+    const actions = detail.hasLinkedEpisode ? downloadActions(detail, item.parts) : []
+    if (detail.hasLinkedEpisode && !actions.length) return add('one')
+    if (!props.active || !button.isConnected) return
+    if (!actions.length) return emit('open-selector', detail, quality.value)
+    await openMenu(button, actions.map(({ value, label, count }) => ({ label, count, run: () => {
+      if (value !== 'choose') return add(value)
+      if (selectionMode.value) exitSelection()
+      emit('open-selector', detail, quality.value, inCollection(item) ? '' : itemTaskKey(item.url))
+    } })), item.key)
   } catch (err: any) {
-    emit('show-toast', '添加任务失败: ' + (err?.message || err), 'error')
+    emit('show-toast', '读取失败：' + (err?.message || err), 'error')
   } finally {
-    busyKey.value = ''
+    openingKey.value = ''
   }
 }
 
-async function addToQueue(item: bilibili.LibraryItem, detail: bilibili.VideoDetail, range: DownloadRange) {
-  const { tasks, skipped } = await props.queueDetail(detail, range, quality.value)
-  addedKeys.value = new Set(addedKeys.value).add(item.key)
-  emit('queued', tasks)
-  if (skipped) emit('show-toast', `合集中有 ${skipped} 个视频读取失败，已跳过`, 'error')
-}
-
-// 普通视频点一次就下载；属于合集或有多集时，在按钮旁选要下哪些。
-function handleDownload(item: bilibili.LibraryItem, event: MouseEvent) {
-  const button = event.currentTarget as HTMLElement
-  closeMenu()
-  return runForItem(item, async () => {
-    const detail = await ParseURL(item.url)
-    const actions = detail.hasLinkedEpisode ? downloadActions(detail, item.parts) : []
-    if (detail.hasLinkedEpisode && !actions.length) return addToQueue(item, detail, 'one')
-    if (!props.active || selectionMode.value || !button.isConnected) return
-    if (!actions.length) { emit('open-selector', detail, quality.value); return }
-    await openMenu(button, item.key, actions.map(({ value, label, count }) => ({ label, count, run: () => {
-      if (value === 'choose') emit('open-selector', detail, quality.value)
-      else void runForItem(item, () => addToQueue(item, detail, value))
-    } })))
-  })
-}
-
-async function openMenu(button: HTMLElement, key: string, items: MenuItem[]) {
+async function openMenu(button: HTMLElement, items: MenuItem[], key = '') {
   const rect = button.getBoundingClientRect()
   const below = rect.bottom + items.length * 34 + 24 < window.innerHeight
   menu.value = { key, items, style: {
@@ -346,15 +442,6 @@ function handleMenuDismiss(event: Event) {
 function runMenuItem(item: MenuItem) {
   closeMenu()
   item.run()
-}
-
-async function handleLogout() {
-  try {
-    await Logout()
-    emit('logout-success')
-  } catch (err: any) {
-    emit('show-toast', '退出登录失败: ' + (err?.message || err), 'error')
-  }
 }
 
 function normalizeImg(url: string) {
@@ -387,117 +474,98 @@ function formatTime(seconds: number) {
 
 <template>
   <div ref="root" class="account-container">
-    <div v-if="!userInfo?.isLogin" class="empty-state">
-      <div class="empty-icon-box"><UserIcon :size="32" /></div>
-      <h3 class="empty-title">登录后查看收藏和历史</h3>
-      <button class="btn-primary" @click="emit('open-login')">登录 B 站账号</button>
-    </div>
-
-    <template v-else>
-      <section class="account-card" aria-label="账号信息">
-        <div class="avatar-wrap">
-          <img v-if="userInfo.face" :src="normalizeImg(userInfo.face)" class="account-avatar" referrerpolicy="no-referrer" alt="" />
-          <div v-else class="account-avatar avatar-fallback"><UserIcon :size="20" /></div>
-          <span class="level-badge">LV{{ userInfo.level }}</span>
-        </div>
-        <div class="account-text">
-          <div class="name-row">
-            <span class="account-name" :title="userInfo.uname">{{ userInfo.uname }}</span>
-            <span v-if="isVip" class="member-badge is-vip" :title="userInfo.vipDueStr ? `有效期至 ${userInfo.vipDueStr}` : ''"><Crown :size="11" />{{ userInfo.vipLabel || '大会员' }}</span>
-            <span v-else class="member-badge">普通用户</span>
-          </div>
-          <div class="account-uid">UID {{ userInfo.mid }}</div>
-        </div>
-        <div class="account-stat">
-          <Coins :size="16" class="coin-icon" />
-          <div><div class="stat-label">硬币</div><div class="stat-value">{{ (userInfo.money || 0).toFixed(1) }}</div></div>
-        </div>
-        <div class="account-stat">
-          <Sparkles :size="16" class="quality-icon" />
-          <div><div class="stat-label">可下载画质</div><div class="stat-value">{{ isVip ? '最高 8K' : '最高 1080P' }}</div></div>
-        </div>
-        <button class="btn-icon logout-btn" title="退出登录" aria-label="退出登录" @click="handleLogout"><LogOut :size="15" /></button>
-      </section>
-
       <!-- 一条工具栏：平时用来查找，多选时原位换成对所选视频的操作。 -->
       <div class="toolbar">
         <template v-if="selectionMode">
-          <button type="button" class="select-all" role="checkbox" :aria-checked="allSelected ? true : selected.size ? 'mixed' : false" :disabled="!!batchProgress || !selectable.length" @click="toggleAll">
+          <button type="button" class="select-all" role="checkbox" :aria-checked="allSelected ? true : selected.size ? 'mixed' : false" :disabled="!selectable.length" @click="toggleAll">
             <span class="check-box" :class="{ checked: selected.size > 0 }" aria-hidden="true">
               <Check v-if="allSelected" :size="12" :stroke-width="3" /><Minus v-else-if="selected.size" :size="12" :stroke-width="3" />
             </span>
             <span>全选</span>
           </button>
-          <span class="select-status" role="status">{{ batchProgress ? `正在添加 ${batchProgress.done} / ${batchProgress.total}` : selected.size ? `已选 ${selected.size} 个` : '' }}</span>
+          <span class="select-status" role="status">{{ selected.size ? `已选 ${selected.size} 个` : '' }}</span>
           <div class="toolbar-end">
             <div class="quality-select">
               <AppSelect aria-label="清晰度" :model-value="quality" :options="qualityOptions" @change="changeQuality" />
             </div>
-            <button class="tool-btn" @click="exitSelection">{{ batchProgress ? '停止' : '取消' }}</button>
-            <button class="btn-primary tool-primary" :disabled="!selected.size || !!batchProgress" @click="handleBatchDownload">
-              <LoaderCircle v-if="batchProgress" :size="14" class="spinner" /><Download v-else :size="14" /><span>下载</span>
-            </button>
+            <button class="btn-secondary tool-btn" @click="exitSelection">取消</button>
+            <button class="btn-primary tool-btn" :disabled="!selected.size" @click="handleBatchDownload"><Download :size="14" /><span>下载</span></button>
           </div>
         </template>
         <template v-else>
           <div class="source-tabs" role="group" aria-label="内容">
-            <button class="tab-btn" :class="{ active: source === 'favorites' }" :aria-pressed="source === 'favorites'" @click="switchSource('favorites')">收藏</button>
-            <button class="tab-btn" :class="{ active: source === 'history' }" :aria-pressed="source === 'history'" @click="switchSource('history')">历史</button>
+            <button v-for="tab in sources" :key="tab.value" class="tab-btn" :class="{ active: source === tab.value }" :aria-pressed="source === tab.value" @click="switchSource(tab.value)">{{ tab.label }}</button>
           </div>
           <div v-if="source === 'favorites' && folders.length" class="folder-select">
             <AppSelect aria-label="收藏夹" :model-value="selectedFolder" :options="folderOptions" @change="changeFolder" />
           </div>
-          <div class="toolbar-end">
-            <div class="search-box">
-              <Search :size="14" class="search-icon" />
-              <input v-model="keyword" type="text" class="search-input" :placeholder="source === 'favorites' ? '搜索收藏' : '搜索历史'" @keyup.enter="submitSearch" />
-              <button v-if="keyword" class="search-clear" title="清空" aria-label="清空搜索" @click="keyword = ''; submitSearch()"><X :size="13" /></button>
-            </div>
-            <div class="quality-select">
-              <AppSelect aria-label="清晰度" :model-value="quality" :options="qualityOptions" @change="changeQuality" />
-            </div>
-            <button class="tool-btn is-icon" :title="viewMode === 'compact' ? '切换到大列表' : '切换到小列表'" :aria-label="viewMode === 'compact' ? '切换到大列表' : '切换到小列表'" @click="emit('update:view-mode', viewMode === 'compact' ? 'comfortable' : 'compact')">
-              <LayoutList v-if="viewMode === 'compact'" :size="15" /><List v-else :size="15" />
-            </button>
-            <button class="tool-btn" :disabled="!selectable.length" @click="selectionMode = true">多选</button>
+          <div class="search-box">
+            <Search :size="14" class="search-icon" />
+            <input ref="searchInput" v-model="keyword" type="text" class="search-input" :placeholder="sources.find(tab => tab.value === source)!.search" :disabled="needsLogin" @keyup.enter="submitSearch" />
+            <button v-if="keyword" class="search-clear" title="清空" aria-label="清空搜索" @click="keyword = ''; submitSearch()"><X :size="13" /></button>
           </div>
+          <div class="quality-select">
+            <AppSelect aria-label="清晰度" :model-value="quality" :options="qualityOptions" @change="changeQuality" />
+          </div>
+          <div class="view-toggle" role="group" aria-label="视图切换">
+            <button type="button" class="view-toggle-btn" :class="{ active: viewMode === 'comfortable' }" title="大列表" aria-label="大列表" @click="emit('update:view-mode', 'comfortable')"><LayoutList :size="14" /></button>
+            <button type="button" class="view-toggle-btn" :class="{ active: viewMode === 'compact' }" title="小列表" aria-label="小列表" @click="emit('update:view-mode', 'compact')"><List :size="14" /></button>
+          </div>
+          <button class="btn-secondary tool-btn" :disabled="!selectable.length" @click="selectionMode = true"><ListChecks :size="14" /><span>多选</span></button>
         </template>
       </div>
 
+      <div v-if="!ready && !needsLogin" class="empty-state">
+        <div class="empty-icon-box"><Search :size="28" /></div>
+        <h3 class="empty-title">输入关键词，搜索全站视频</h3>
+      </div>
+      <div v-else-if="!ready" class="empty-state">
+        <div class="empty-icon-box"><UserIcon :size="32" /></div>
+        <h3 class="empty-title">登录后查看收藏和历史</h3>
+        <button class="btn-primary" @click="emit('open-login')">登录 B 站账号</button>
+      </div>
+
       <div v-if="items.length" class="video-list" :class="{ 'is-compact': viewMode === 'compact' }">
-        <div v-for="item in items" :key="item.key" class="video-row" :class="{ 'is-invalid': item.invalid, 'is-busy': busyKey === item.key || menu?.key === item.key, 'is-selecting': selectionMode && !item.invalid, 'is-selected': selected.has(item.key) }" @click="handleRowClick(item, $event)">
-          <button v-if="selectionMode" type="button" class="row-check" role="checkbox" :aria-checked="selected.has(item.key)" :aria-label="`选择 ${item.title}`" :disabled="item.invalid || !!batchProgress">
+        <div v-for="item in items" :key="item.key" class="video-row" :class="{ 'is-invalid': item.invalid, 'is-busy': openingKey === item.key || menu?.key === item.key, 'is-selecting': selectionMode && !item.invalid, 'is-selected': selected.has(item.key), 'is-done': statuses.get(item.key)?.done }" @click="handleRowClick(item, $event)">
+          <button v-if="selectionMode" type="button" class="row-check" role="checkbox" :aria-checked="selected.has(item.key)" :aria-label="`选择 ${item.title}`" :disabled="item.invalid">
             <span class="check-box" :class="{ checked: selected.has(item.key) }"><Check v-if="selected.has(item.key)" :size="12" :stroke-width="3" /></span>
           </button>
           <div v-if="viewMode !== 'compact'" class="cover-box">
             <img v-if="item.cover && !item.invalid" :src="thumbnail(item.cover)" class="cover-img" loading="lazy" decoding="async" referrerpolicy="no-referrer" alt="" />
             <Film v-else :size="20" />
             <span v-if="item.durationStr && !item.invalid" class="duration-badge">{{ item.durationStr }}</span>
+            <span v-if="statuses.get(item.key)?.done" class="cover-done" aria-hidden="true"><Check :size="15" :stroke-width="3" /></span>
           </div>
           <div class="video-text">
-            <div class="video-title" :title="item.title"><span v-if="item.collectionId" class="collection-tag">合集</span>{{ item.title }}</div>
+            <div class="video-title" :title="item.title"><button v-if="inCollection(item) && !item.invalid" type="button" class="collection-tag pick-btn" title="选择合集里的视频" @click.stop="openSelector(item)">合集</button><button v-if="item.parts > 1 && !item.invalid" type="button" class="collection-tag is-parts pick-btn" title="选择集数" @click.stop="openSelector(item, true)">分P</button>{{ item.title }}</div>
             <div v-if="viewMode === 'compact'" class="video-columns">
-              <span class="video-sub" :title="item.subtitle">{{ item.subtitle || partsText(item) }}</span>
+              <span v-if="item.subtitle" class="video-sub" :title="item.subtitle">{{ item.subtitle }}</span>
+              <button v-else-if="item.parts > 1 && !item.invalid" type="button" class="parts-link pick-btn" title="选择集数" @click.stop="openSelector(item, true)">{{ partsText(item) }}</button>
               <span class="col-owner" :title="item.owner">{{ item.owner }}</span>
               <span class="col-duration">{{ item.invalid ? '' : item.durationStr }}</span>
-              <span class="col-time">{{ formatTime(item.time) }}</span>
+              <span class="col-time" :class="{ 'is-covered': statuses.has(item.key) }">{{ formatTime(item.time) }}</span>
             </div>
             <div v-else class="video-meta">
               <span v-if="item.owner" class="video-owner">{{ item.owner }}</span>
               <span v-if="item.time">{{ formatTime(item.time) }}</span>
               <span v-if="item.subtitle" class="video-sub" :title="item.subtitle">{{ item.subtitle }}</span>
-              <span v-else-if="item.parts > 1">{{ partsText(item) }}</span>
+              <button v-else-if="item.parts > 1 && !item.invalid" type="button" class="parts-link pick-btn" title="选择集数" @click.stop="openSelector(item, true)">{{ partsText(item) }}</button>
             </div>
           </div>
           <span v-if="item.invalid && viewMode !== 'compact'" class="invalid-text">已失效</span>
-          <span v-if="!item.invalid && addedKeys.has(item.key)" class="added-mark" title="已添加到下载任务"><Check :size="14" /></span>
-          <div v-if="!item.invalid && !selectionMode" class="row-actions">
-            <button class="btn-secondary small-btn download-btn" :disabled="!!busyKey" @click="handleDownload(item, $event)">
-              <LoaderCircle v-if="busyKey === item.key" :size="13" class="spinner" />
-              <Download v-else :size="13" />
-              <span>下载</span>
+          <div v-if="!item.invalid" class="row-end" :class="{ 'has-status': statuses.has(item.key), 'can-download': !selectionMode && canDownload(item) }">
+            <button v-if="!selectionMode && canDownload(item)" class="btn-secondary small-btn download-btn" aria-label="下载" @click="handleDownload(item, $event)"><Download :size="13" /><span v-if="!statuses.has(item.key)">下载</span></button>
+            <button v-if="!selectionMode && canCancel(item)" class="btn-secondary small-btn download-btn cancel-btn" title="取消下载" aria-label="取消下载" @click="handleCancel(item, $event)"><X :size="13" /><span v-if="viewMode !== 'compact'">取消</span></button>
+            <button v-if="statuses.get(item.key)" type="button" class="row-status" :class="`is-${statuses.get(item.key)!.state}`" :title="failedKeys.get(item.key) || undefined" :tabindex="selectionMode ? -1 : undefined" @click="selectionMode || openStatus(item, $event)">
+              <span class="status-main">
+                <LoaderCircle v-if="statuses.get(item.key)!.state === 'adding'" :size="12" class="spinner" />
+                <Check v-else-if="statuses.get(item.key)!.state === 'completed'" :size="12" :stroke-width="3" />
+                <span>{{ statuses.get(item.key)!.label }}</span>
+              </span>
+              <span v-if="statuses.get(item.key)!.detail" class="status-detail">{{ statuses.get(item.key)!.detail }}</span>
             </button>
           </div>
+          <span v-if="statuses.get(item.key)?.progress !== undefined" class="row-progress" :style="{ transform: `scaleX(${statuses.get(item.key)!.progress! / 100})` }" aria-hidden="true"></span>
         </div>
       </div>
 
@@ -515,7 +583,6 @@ function formatTime(seconds: number) {
           <button v-for="entry in menu.items" :key="entry.label" type="button" role="menuitem" @click="runMenuItem(entry)"><span>{{ entry.label }}</span><span v-if="entry.count" class="menu-count">{{ entry.count }}</span></button>
         </div>
       </Teleport>
-    </template>
   </div>
 </template>
 
@@ -528,94 +595,6 @@ function formatTime(seconds: number) {
   margin: 0 auto;
 }
 
-.account-card {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 14px 12px 14px 16px;
-  background: var(--bg-card);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  box-shadow: var(--surface-highlight), var(--shadow-sm);
-}
-
-.avatar-wrap { position: relative; width: 48px; height: 48px; flex-shrink: 0; }
-
-.account-avatar {
-  width: 100%;
-  height: 100%;
-  border-radius: 50%;
-  object-fit: cover;
-  box-shadow: 0 0 0 2px var(--border-subtle);
-}
-
-.avatar-fallback { display: grid; place-items: center; background: var(--neutral-05); color: var(--text-muted); }
-
-.level-badge {
-  position: absolute;
-  right: -6px;
-  bottom: -3px;
-  padding: 1px 5px;
-  border: 2px solid var(--bg-card);
-  border-radius: 7px;
-  background: var(--bili-pink);
-  color: #fff;
-  font-size: 9.5px;
-  font-weight: 700;
-  line-height: 12px;
-}
-
-.account-text { flex: 1; min-width: 0; margin-left: 2px; }
-.name-row { display: flex; align-items: center; gap: 8px; }
-.account-name { font-size: 15px; font-weight: 600; color: var(--text-primary); }
-
-.member-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  flex-shrink: 0;
-  padding: 1px 7px;
-  border-radius: var(--radius-full);
-  background: var(--neutral-06);
-  color: var(--text-secondary);
-  font-size: 10.5px;
-  font-weight: 500;
-  line-height: 16px;
-}
-
-.member-badge.is-vip { background: rgba(245, 158, 11, 0.14); color: var(--vip-gold); font-weight: 600; }
-
-.account-uid {
-  margin-top: 3px;
-  font-size: 11.5px;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.account-stat {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-shrink: 0;
-  padding: 2px 6px 2px 18px;
-  border-left: 1px solid var(--border-subtle);
-}
-
-.coin-icon { color: var(--vip-gold); }
-.quality-icon { color: var(--bili-pink); }
-.stat-label { font-size: 11px; color: var(--text-muted); }
-
-.stat-value {
-  margin-top: 1px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-primary);
-  font-variant-numeric: tabular-nums;
-}
-
-.logout-btn { flex-shrink: 0; color: var(--text-muted); }
-
-.account-name,
 .video-title,
 .video-owner,
 .video-sub,
@@ -633,42 +612,32 @@ function formatTime(seconds: number) {
   flex-shrink: 0;
 }
 
-/* Every control on this row shares one height, radius and text size, and only
-   the fields that hold a value carry a fill. Stays reachable while scrolling. */
+/* One row, one control height, the same bordered controls as the other pages.
+   Left: what is listed. Middle: search takes the free space. Right: how to
+   download and show it. Stays reachable while scrolling. */
 .toolbar {
   --control-height: 32px;
-  --control-radius: 9px;
+  --control-radius: var(--radius-sm);
   position: sticky;
   top: -12px;
   z-index: 5;
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 56px;
+  height: 48px;
+  margin-top: -8px;
+  margin-bottom: 8px;
   background: var(--bg-app);
 }
 
-.toolbar-end { display: flex; align-items: center; gap: 4px; min-width: 0; margin-left: auto; }
-
-.tool-btn,
-.tool-primary {
-  height: var(--control-height);
-  padding: 0 12px;
-  border-radius: var(--control-radius);
-  font-size: 12.5px;
-  flex-shrink: 0;
-}
-
-.tool-btn { background: transparent; color: var(--text-secondary); }
-.tool-btn.is-icon { width: var(--control-height); padding: 0; margin-left: 4px; }
-.tool-btn:hover:not(:disabled), .tool-btn:focus-visible { background: var(--neutral-06); color: var(--text-primary); }
-.tool-primary { min-width: 84px; margin-left: 4px; box-shadow: none; }
-.tool-primary:hover { box-shadow: none; }
+.toolbar-end { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.tool-btn { height: var(--control-height); padding: 0 12px; gap: 5px; border-radius: var(--control-radius); font-size: 12px; flex-shrink: 0; }
+.btn-primary.tool-btn { min-width: 84px; }
 .toolbar button:disabled { opacity: 0.4; cursor: default; }
 
 /* Lines up with the checkboxes of the rows below. */
-.select-all { height: var(--control-height); gap: 14px; padding: 0 6px 0 15px; background: transparent; color: var(--text-primary); font-size: 12.5px; }
-.select-status { font-size: 12.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.select-all { height: var(--control-height); gap: 14px; padding: 0 6px 0 15px; background: transparent; color: var(--text-primary); font-size: 12px; }
+.select-status { font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 
 .row-check { padding: 0; background: transparent; flex-shrink: 0; }
 
@@ -717,64 +686,59 @@ function formatTime(seconds: number) {
 .menu-count { color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .download-menu button:hover, .download-menu button:focus-visible { background: var(--neutral-08); }
 
-.source-tabs {
+.source-tabs,
+.view-toggle {
   display: inline-flex;
   flex-shrink: 0;
+  gap: 2px;
   height: var(--control-height);
-  padding: 3px;
-  background: var(--neutral-06);
+  padding: 2px;
+  background: var(--segmented-track-bg);
+  border: 1px solid var(--border-hairline);
   border-radius: var(--control-radius);
 }
 
-.tab-btn {
+.tab-btn,
+.view-toggle-btn {
   height: 100%;
   padding: 0 14px;
-  font-size: 12.5px;
+  font-size: 12px;
   background: transparent;
-  color: var(--text-secondary);
-  border-radius: 6px;
+  color: var(--text-muted);
+  border-radius: calc(var(--control-radius) - 3px);
 }
 
-.tab-btn:hover:not(.active) { color: var(--text-primary); }
+.view-toggle-btn { width: 28px; padding: 0; }
+:is(.tab-btn, .view-toggle-btn):hover:not(.active) { color: var(--text-primary); }
 
-.tab-btn.active {
+:is(.tab-btn, .view-toggle-btn).active {
   background: var(--segmented-active-bg);
   color: var(--text-primary);
+  font-weight: 600;
   box-shadow: var(--segmented-active-shadow);
 }
 
-.folder-select { min-width: 0; max-width: 240px; }
-.quality-select { flex-shrink: 0; margin-left: 4px; }
-
-:is(.folder-select, .quality-select) :deep(.app-select-trigger) {
-  height: var(--control-height);
-  padding: 0 10px;
-  gap: 6px;
-  background: transparent;
-  border-color: transparent;
-  border-radius: var(--control-radius);
-  box-shadow: none;
-}
-
-:is(.folder-select, .quality-select) :deep(.app-select-trigger:hover),
-:is(.folder-select, .quality-select) :deep(.app-select-trigger.open),
-:is(.folder-select, .quality-select) :deep(.app-select-trigger:focus-visible) { background: var(--neutral-06); }
+.folder-select { flex: 0 1 auto; min-width: 110px; max-width: 220px; }
+.quality-select { flex-shrink: 0; }
+:is(.folder-select, .quality-select) :deep(.app-select-trigger) { height: var(--control-height); font-size: 12px; border-radius: var(--control-radius); }
 .folder-select :deep(.trigger-badge) { padding: 0; background: none; font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
 
 .search-box {
   display: flex;
   align-items: center;
   gap: 7px;
-  flex: 0 1 200px;
-  min-width: 120px;
+  flex: 1 10 110px;
+  min-width: 110px;
   height: var(--control-height);
   padding: 0 8px 0 11px;
-  background: var(--neutral-06);
+  background: var(--bg-control);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--control-radius);
-  transition: box-shadow var(--transition-fast);
+  box-shadow: var(--surface-highlight);
+  transition: border-color var(--transition-fast);
 }
 
-.search-box:focus-within { box-shadow: inset 0 0 0 1px var(--neutral-25); }
+.search-box:focus-within { border-color: var(--border-focus); }
 .search-icon { color: var(--text-muted); flex-shrink: 0; }
 
 .search-input {
@@ -784,7 +748,7 @@ function formatTime(seconds: number) {
   padding: 0;
   background: transparent;
   border: none;
-  font-size: 12.5px;
+  font-size: 12px;
   caret-color: var(--bili-pink);
 }
 
@@ -853,6 +817,7 @@ function formatTime(seconds: number) {
 
 .collection-tag {
   display: inline-block;
+  height: auto;
   margin-right: 7px;
   padding: 0 5px;
   border-radius: 4px;
@@ -862,7 +827,12 @@ function formatTime(seconds: number) {
   font-weight: 600;
   line-height: 16px;
   vertical-align: 1px;
+  font-variant-numeric: tabular-nums;
 }
+
+.collection-tag:hover { background: var(--bili-pink); color: #fff; }
+.collection-tag.is-parts { background: var(--neutral-08); color: var(--text-secondary); }
+.collection-tag.is-parts:hover { background: var(--text-secondary); color: var(--bg-card); }
 
 .video-meta {
   display: flex;
@@ -880,38 +850,70 @@ function formatTime(seconds: number) {
 .video-meta > .video-sub { flex-shrink: 1; min-width: 0; }
 .invalid-text { font-size: 11.5px; color: var(--text-muted); }
 
-/* Buttons keep their space, so revealing them never moves the text. */
-.row-actions {
-  opacity: 0;
-  transition: opacity var(--transition-fast);
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.video-row { position: relative; }
-.video-row:hover .row-actions,
-.video-row:focus-within .row-actions,
-.video-row.is-busy .row-actions { opacity: 1; }
-
-.added-mark {
+/* Already on disk: a check over the dimmed cover, a quieter title and a filled
+   label, so finished rows stand apart at a glance. */
+.cover-done {
   position: absolute;
-  right: 16px;
+  inset: 0;
   display: grid;
-  color: var(--success);
-  transition: opacity var(--transition-fast);
+  place-items: center;
+  background: rgba(0, 0, 0, 0.45);
+  color: #fff;
 }
-.video-row:not(.is-selecting):hover .added-mark,
-.video-row:not(.is-selecting):focus-within .added-mark { opacity: 0; }
+.cover-done svg { box-sizing: content-box; padding: 5px; border-radius: 50%; background: #0d8a61; }
+.is-done .video-title { color: var(--text-secondary); }
 
-.download-btn { min-width: 72px; }
-.row-actions button:disabled { opacity: 0.6; cursor: default; }
+/* The status keeps its place; the button appears to its left. */
+.video-row { position: relative; }
+.row-end { display: flex; align-items: center; justify-content: flex-end; gap: 10px; min-width: 84px; flex-shrink: 0; }
+.download-btn { min-width: 72px; opacity: 0; }
+.has-status .download-btn { min-width: 0; width: 28px; padding: 0; }
 
-.video-list:not(.is-compact) .is-selecting:has(.added-mark) .video-text { margin-right: 28px; }
+.has-status .cancel-btn { width: auto; padding: 0 10px; }
+.is-compact .has-status .cancel-btn { width: 28px; padding: 0; }
+.is-compact .video-row:is(:hover, .is-busy) .cancel-btn ~ .row-status .status-detail { display: none; }
+
+.row-status {
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 4px;
+  padding: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.status-main { display: inline-flex; align-items: center; gap: 4px; line-height: 16px; }
+.status-detail { font-size: 11px; font-weight: 400; line-height: 14px; color: var(--text-muted); }
+.is-completed .status-main { height: 22px; padding: 0 9px 0 7px; border-radius: 11px; background: color-mix(in srgb, var(--success) 14%, transparent); color: var(--success); font-weight: 600; }
+.row-status.is-partial { color: var(--success); }
+.row-status.is-downloading { color: var(--bili-pink); }
+.row-status.is-error { color: var(--danger); }
+.is-selecting .row-status { cursor: inherit; }
+.row-status:not(.is-adding):hover .status-main > span { text-decoration: underline; text-underline-offset: 3px; }
+.is-selecting .row-status:hover .status-main > span { text-decoration: none; }
+
+.video-row:hover .download-btn,
+.video-row:has(:focus-visible) .download-btn,
+.video-row.is-busy .download-btn { opacity: 1; }
+
+.row-progress {
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: var(--bili-pink);
+  transform-origin: left;
+  transition: transform 0.3s linear;
+}
+
+.parts-link { flex-shrink: 0; padding: 0; background: transparent; color: inherit; font-size: inherit; font-weight: inherit; }
+.parts-link:hover { color: var(--text-primary); text-decoration: underline; text-underline-offset: 3px; }
 
 /* One line per video. The buttons cover the columns while a row is hovered. */
-.is-compact .video-row { height: 38px; padding: 0 38px 0 14px; }
+.is-compact .video-row { height: 38px; padding: 0 14px; }
 
 .is-compact .video-text { display: flex; align-items: center; gap: 16px; }
 .is-compact .video-title { flex: 1; min-width: 0; font-size: 12.5px; font-weight: 500; }
@@ -930,18 +932,16 @@ function formatTime(seconds: number) {
 .col-owner { width: 110px; }
 .col-duration { width: 54px; text-align: right; }
 .col-time { width: 76px; text-align: right; white-space: nowrap; }
-.is-compact .added-mark { right: 12px; }
-
-.is-compact .row-actions {
-  position: absolute;
-  inset: 0 0 0 auto;
-  justify-content: flex-end;
-  width: 122px; /* The whole time column, never half of it. */
-  padding: 0 12px;
-  background: var(--bg-card-hover);
-}
-
-.is-compact .row-actions .small-btn { height: 26px; }
+.is-compact .row-end { position: absolute; right: 14px; min-width: 76px; }
+.is-compact .row-status { flex-direction: row-reverse; align-items: center; gap: 8px; }
+.is-compact .is-completed .status-main { height: 20px; }
+/* A labelled row gives up its time and length columns to the label. */
+.is-compact .video-row:has(.has-status) .col-duration { visibility: hidden; }
+.is-compact .col-time.is-covered,
+.is-compact .video-row:hover .col-time,
+.is-compact .video-row.is-busy .col-time,
+.is-compact .video-row:has(:focus-visible) .col-time { visibility: hidden; }
+.is-compact .small-btn { height: 26px; }
 
 .list-status {
   display: flex;

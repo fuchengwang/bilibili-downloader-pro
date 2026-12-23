@@ -35,6 +35,8 @@
   --bg-control-hover: #282830;
   --bg-input: #1b1b20;
   --bg-modal: #151519;
+  --overlay-bg: rgba(0, 0, 0, 0.5);
+  --overlay-blur: 2px;
   --bg-popover: rgba(26, 26, 31, 0.96);
   --bg-badge: rgba(255, 255, 255, 0.08);
 
@@ -144,6 +146,7 @@
   --bg-control-hover: #e7e7ec;
   --bg-input: #ffffff;
   --bg-modal: #ffffff;
+  --overlay-bg: rgba(20, 22, 30, 0.28);
   --bg-popover: rgba(255, 255, 255, 0.96);
   --bg-badge: #ebebf0;
   --bg-header: rgba(245, 245, 247, 0.84);

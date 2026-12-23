@@ -58,6 +58,8 @@ func GetDefaultClient() *Client {
 			MaxIdleConns:        100,
 			MaxIdleConnsPerHost: 20,
 			IdleConnTimeout:     90 * time.Second,
+			// 断网或切换代理后，旧连接可能一直没有回应；主动探测并换新连接，避免请求反复卡在上面。
+			HTTP2: &http.HTTP2Config{SendPingTimeout: 4 * time.Second, PingTimeout: 3 * time.Second},
 		}
 		c := &Client{
 			httpClient: &http.Client{

@@ -52,6 +52,9 @@ func TestCoreDownloadEntryPointsRejectUnlicensedCalls(t *testing.T) {
 	if _, err := app.GetWatchHistory("", ""); err == nil {
 		t.Fatal("GetWatchHistory should reject an unlicensed call")
 	}
+	if _, err := app.GetSiteVideos("", ""); err == nil {
+		t.Fatal("GetSiteVideos should reject an unlicensed call")
+	}
 	if err := app.ResumeTask("task-id"); err == nil {
 		t.Fatal("ResumeTask should reject an unlicensed call")
 	}

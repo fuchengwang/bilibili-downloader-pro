@@ -71,22 +71,21 @@ test('cancel all filtered parts preserves other selections across pages', () => 
   assert.equal(next[999], true)
 })
 
-test('two and three parts remain together; 100 parts are divided into bounded pages', () => {
-  for (const n of [2, 3, 100]) {
-    const { run } = harness('CollectionPartsPanel', { video: video(n), selection: {} })
-    assert.equal(run('visible.value.length'), Math.min(n, 20))
-    assert.equal(run('pageCount.value'), Math.ceil(n / 20))
-    if (n === 100) { run('page.value = 5'); assert.equal(run('visible.value[0].page'), 81); assert.equal(run('visible.value.at(-1).page'), 100) }
-  }
+test('every part is listed and search uses the number within the video', () => {
+  const { run } = harness('CollectionPartsPanel', { video: video(100), selection: {} })
+  assert.equal(run('filtered.value.length'), 100)
+  run("query.value = 'P100'")
+  assert.equal(run('filtered.value.map(p => p.page).join()'), '100')
 })
 
-test('part search uses the page within the video and resets pagination', async () => {
-  const { run } = harness('CollectionPartsPanel', { video: video(100), selection: {} })
-  run("page.value = 5; query.value = 'P100'")
-  await nextTick()
-  assert.equal(run('page.value'), 1)
-  assert.equal(run('visible.value.length'), 1)
-  assert.equal(run('visible.value[0].page'), 100)
+test('shift extends the last pick over the parts in between', () => {
+  const props = { video: video(10), selection: { 999: true }, canSelect: cid => cid !== 103 }
+  const { c, messages } = harness('CollectionPartsPanel', props)
+  const picked = () => Object.keys(messages.at(-1)[1]).filter(id => messages.at(-1)[1][id]).join()
+  c.toggle(101, true)
+  assert.equal(picked(), '101,999')
+  c.toggle(105, true)
+  assert.equal(picked(), '101,102,104,105,999')
 })
 
 test('select all across 100 parts includes every page and preserves another video', () => {
@@ -433,7 +432,7 @@ test('both selector types restore the format after dismissal and reset it when a
   for (const component of ['EpisodeSelectorModal', 'CollectionSelectorModal']) {
     const detail = { type: 'normal', episodes: [] }
     const c = vm.createContext({
-      activeEpisodeDetail: ref(null), activeEpisodeLinkVersion: ref(null), activeEpisodeQuality: ref('highest'),
+      activeEpisodeDetail: ref(null), activeEpisodeVideo: ref(''), activeEpisodeLinkVersion: ref(null), activeEpisodeQuality: ref('highest'),
       activeEpisodeCodec: ref('auto'), showEpisodeModal: ref(false),
     })
     vm.runInContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, c)

@@ -7,6 +7,7 @@ import type { bilibili } from '../../wailsjs/go/models'
 const props = defineProps<{
   qualities: bilibili.QualityOption[]
   canLocate: boolean
+  formatOnly?: boolean // 只显示画质和编码
 }>()
 const search = defineModel<string>('search', { required: true })
 const quality = defineModel<string>('quality', { required: true })
@@ -21,7 +22,8 @@ const savedQualityLabels: Record<string, string> = {
 const qualitySelectOptions = computed(() => {
   const options = props.qualities.map(q => ({
     value: String(q.id),
-    label: q.label,
+    // 与列表页写法一致：1080P 高清
+    label: q.label.replace(/^(\D+) (\d+[PK].*)$/, '$2 $1'),
     badge: q.isVipRequired ? '大会员' : q.isLoginRequired ? '需登录' : undefined,
     disabled: !q.isAvailable
   }))
@@ -44,8 +46,8 @@ const codecSelectOptions = [
 </script>
 
 <template>
-  <div class="selector-toolbar">
-    <div class="find-row">
+  <div class="selector-toolbar" :class="{ 'format-only': formatOnly }">
+    <div v-if="!formatOnly" class="find-row">
       <div class="episode-search">
         <Search :size="15" aria-hidden="true" />
         <input v-model="search" type="search" placeholder="搜索标题、集号或范围，如 P8、1, 3-10" aria-label="搜索标题、集号或范围，例如 P8、1, 3-10" />
@@ -77,7 +79,7 @@ const codecSelectOptions = [
         />
       </label>
     </div>
-    <div class="selection-row"><slot /></div>
+    <div v-if="!formatOnly" class="selection-row"><slot /></div>
     <slot name="status" />
   </div>
 </template>
@@ -92,6 +94,7 @@ const codecSelectOptions = [
   padding: 12px 20px;
   border-bottom: 1px solid var(--border-hairline);
 }
+.selector-toolbar.format-only { display: block; padding: 0; border: 0; }
 .find-row, .format-row, .format-row label, .selection-row {
   display: flex;
   align-items: center;

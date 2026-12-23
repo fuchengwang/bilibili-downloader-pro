@@ -82,6 +82,10 @@ export function GetSettings() {
   return window['go']['main']['App']['GetSettings']();
 }
 
+export function GetSiteVideos(arg1, arg2) {
+  return window['go']['main']['App']['GetSiteVideos'](arg1, arg2);
+}
+
 export function GetTasks() {
   return window['go']['main']['App']['GetTasks']();
 }

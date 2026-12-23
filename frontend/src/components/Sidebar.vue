@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import {
   Sparkles,
   Download,
+  Search,
   CheckCircle2,
   Settings as SettingsIcon,
   User as UserIcon,
@@ -73,6 +74,15 @@ function handleAccountClick() {
 
       <button
         class="nav-item"
+        :class="{ active: activeTab === 'account' }"
+        @click="emit('change-tab', 'account')"
+      >
+        <Search class="nav-icon" :size="16" />
+        <span class="nav-label">视频检索</span>
+      </button>
+
+      <button
+        class="nav-item"
         :class="{ active: activeTab === 'queue' }"
         @click="emit('change-tab', 'queue')"
       >
@@ -102,7 +112,7 @@ function handleAccountClick() {
     </nav>
 
     <!-- Bottom User Account Card -->
-    <div class="user-card" :class="{ 'is-loading': userInfoLoading, active: activeTab === 'account' }" @click="handleAccountClick">
+    <div class="user-card" :class="{ 'is-loading': userInfoLoading }" @click="handleAccountClick">
       <div class="avatar-wrap">
         <div v-if="userInfoLoading" class="avatar-placeholder">
           <LoaderCircle :size="16" class="account-spinner" aria-label="正在加载账号" />
@@ -296,7 +306,6 @@ function handleAccountClick() {
   border-color: var(--border-subtle);
 }
 
-.user-card.active { background: var(--nav-active-bg); box-shadow: var(--nav-active-shadow); }
 .user-card.is-loading { cursor: wait; }
 .account-spinner { animation: accountSpin 0.8s linear infinite; }
 .account-verifying { display: flex; align-items: center; flex-shrink: 0; margin-left: auto; color: var(--text-muted); opacity: 0.5; pointer-events: none; }

@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 func libraryClient(body string, seen *url.URL) *Client {
@@ -15,7 +16,7 @@ func libraryClient(body string, seen *url.URL) *Client {
 		httpClient: &http.Client{Transport: playurlTransport(func(r *http.Request) (*http.Response, error) {
 			body := body
 			if r.URL.Path == "/x/article/cards" {
-				body = `{"code":0,"data":{"av1":{"season_id":77},"av2":{"season_id":0}}}`
+				body = `{"code":0,"data":{"av1":{"season_id":77,"videos":6},"av2":{"season_id":0}}}`
 			} else {
 				*seen = *r.URL
 			}
@@ -137,5 +138,34 @@ func TestCollectionMarks(t *testing.T) {
 	failing.markCollections(context.Background(), plain)
 	if plain[0].CollectionID != 0 {
 		t.Fatal("failed lookup must leave items unmarked")
+	}
+}
+
+func TestSiteVideos(t *testing.T) {
+	var seen url.URL
+	c := libraryClient(`{"code":0,"data":{"numPages":2,"result":[
+		{"type":"video","aid":1,"bvid":"BV1aaaaaaaaa","title":"<em class=\"keyword\">猫</em> &amp; 狗","duration":"75:5","author":"UP"},
+		{"type":"ketang","aid":3,"bvid":"","title":"课程"}]}}`, &seen)
+	c.wbiMixin, c.wbiCached = "ea1ac281041241e79e777623e666a13f", time.Now()
+	c.cookieData = &CookieData{} // 不登录也能用
+	page, err := c.FetchSiteVideos(context.Background(), " ", "")
+	if err != nil || len(page.Items) != 0 || page.HasMore || seen.Path != "" {
+		t.Fatalf("an empty search must not load anything: page=%+v url=%v err=%v", page, seen.String(), err)
+	}
+	page, err = c.FetchSiteVideos(context.Background(), "猫 狗", "1")
+	if err != nil || len(page.Items) != 1 || !page.HasMore || seen.Query().Get("keyword") != "猫 狗" || seen.Query().Get("w_rid") == "" {
+		t.Fatalf("page=%+v url=%v err=%v", page, seen.String(), err)
+	}
+	if got := page.Items[0]; got.Title != "猫 & 狗" || got.DurationStr != "01:15:05" || got.Parts != 6 || got.CollectionID != 77 {
+		t.Fatalf("search=%+v", got)
+	}
+	if page, err = c.FetchSiteVideos(context.Background(), "猫 狗", "2"); err != nil || page.HasMore {
+		t.Fatalf("last page=%+v err=%v", page, err)
+	}
+
+	c = libraryClient(`{"code":0,"data":{"v_voucher":"x"}}`, &seen)
+	c.wbiMixin, c.wbiCached = "ea1ac281041241e79e777623e666a13f", time.Now()
+	if _, err = c.FetchSiteVideos(context.Background(), "猫", ""); err == nil {
+		t.Fatal("a rate-limited search must not look like an empty result")
 	}
 }

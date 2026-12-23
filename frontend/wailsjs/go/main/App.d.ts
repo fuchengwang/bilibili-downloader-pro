@@ -46,6 +46,8 @@ export function GetPlaybackInfo(arg1:string,arg2:number,arg3:number,arg4:number,
 
 export function GetSettings():Promise<config.Settings>;
 
+export function GetSiteVideos(arg1:string,arg2:string):Promise<bilibili.LibraryPage>;
+
 export function GetTasks():Promise<Array<downloader.DownloadTask>>;
 
 export function GetUpdateState():Promise<updater.State>;

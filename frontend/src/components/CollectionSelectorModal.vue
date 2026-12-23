@@ -24,6 +24,7 @@ const props = defineProps<{
   detail: bilibili.VideoDetail
   initialQuality: string
   initialCodec: string
+  initialVideo?: string // 直接打开这个视频的分集
   submitting?: boolean
   userInfo?: bilibili.UserInfo | null
   history?: downloader.DownloadTask[]
@@ -67,7 +68,7 @@ const canSelect = (cid: number) => {
   if (playbackRequired.value.has(cid) && state === 'unchecked') return false
   return canPlay(cid) || (state === 'checking' && !playbackRequired.value.has(cid))
 }
-const activeVideoID = ref('')
+const activeVideoID = ref(props.initialVideo || '')
 const activeVideo = computed(() => groups.value[activeVideoID.value])
 const loading = ref(false)
 const loadError = ref('')
@@ -84,6 +85,8 @@ const filteredEpisodes = computed(() => {
 })
 const visibleEpisodes = computed(() => showSelectedOnly.value ? props.detail.episodes.filter(ep => selectedCount(ep) > 0) : filteredEpisodes.value)
 const visibleParts = computed(() => visibleEpisodes.value.flatMap(selectablePartsFor))
+// 数量一律按视频计，与合集里列出的一致；分集多出来的文件数只在选好后说明。
+const selectableVideos = computed(() => visibleEpisodes.value.filter(ep => selectablePartsFor(ep).length).length)
 const visibleSelected = computed(() => visibleParts.value.filter(ep => selectedMap.value[ep.cid]).length)
 const allVisibleSelected = computed(() => visibleParts.value.length > 0 && visibleSelected.value === visibleParts.value.length)
 watch(searchQuery, () => { showSelectedOnly.value = false }, { flush: 'sync' })
@@ -191,6 +194,13 @@ const selectedList = computed(() => {
   return loadedParts.value.filter(ep => canSelect(ep.cid) && selectedMap.value[ep.cid])
 })
 
+const selectedText = computed(() => {
+  const videos = props.detail.episodes.filter(ep => selectedCount(ep) > 0).length
+  const files = selectedList.value.length
+  if (activeVideo.value) return `${files} 个分 P`
+  return `${videos} 个视频${files > videos ? `，共 ${files} 个文件` : ''}`
+})
+
 const canSubmit = computed(() => selectedList.value.length > 0 && !props.submitting)
 
 function selectAll() {
@@ -256,7 +266,7 @@ function handleSubmit() {
         <div class="tool-actions">
           <button class="tool-btn" role="checkbox" :aria-checked="allVisibleSelected ? 'true' : visibleSelected ? 'mixed' : 'false'" :disabled="!visibleParts.length || submitting" @click="selectAll">
             <CheckSquare v-if="allVisibleSelected" :size="14" /><MinusSquare v-else-if="visibleSelected" :size="14" /><Square v-else :size="14" />
-            <span>{{ allVisibleSelected ? '取消全选' : '全选' }}{{ searchQuery || showSelectedOnly ? '结果' : '可选项' }}（{{ visibleParts.length }}）</span>
+            <span>{{ allVisibleSelected ? '取消全选' : '全选' }}{{ searchQuery || showSelectedOnly ? '结果' : '' }}（{{ selectableVideos }}）</span>
           </button>
           <button class="tool-btn" :disabled="!visibleParts.length || submitting" @click="invertSelection">{{ searchQuery || showSelectedOnly ? '反选结果' : '反选' }}</button>
           <button v-if="showSelectedOnly && selectedList.length" class="tool-btn" @click="deselectAll">清空已选</button>
@@ -268,9 +278,11 @@ function handleSubmit() {
       </EpisodeSelectorToolbar>
 
       <!-- Episode Grid View -->
-      <CollectionPartsPanel v-if="activeVideo" :key="activeVideo.bvid" :video="activeVideo" :selection="selectedMap" :access-for="accessFor" :can-select="canSelect" :downloaded-for="downloadedFor" @back="activeVideoID = ''" @select="selectedMap = $event" />
+      <CollectionPartsPanel v-if="activeVideo" :key="activeVideo.bvid" :video="activeVideo" :selection="selectedMap" :access-for="accessFor" :can-select="canSelect" :downloaded-for="downloadedFor" @back="activeVideoID = ''" @select="selectedMap = $event" :standalone="detail.episodes.length <= 1">
+        <EpisodeSelectorToolbar format-only search="" :can-locate="false" :quality="targetQuality" :codec="targetCodec" :qualities="availableQualities" @update:quality="updateFormat($event, targetCodec)" @update:codec="updateFormat(targetQuality, $event)" />
+      </CollectionPartsPanel>
       <div v-if="!activeVideo && showSelectedOnly" class="selected-view-heading">
-        <div><strong>已选文件</strong><span>共 {{ selectedList.length }} 个文件</span></div>
+        <div><strong>已选</strong><span>{{ selectedText }}</span></div>
         <button @click="showSelectedOnly = false">返回全部分集</button>
       </div>
       <div v-if="!activeVideo" ref="episodeGrid" class="episode-grid">
@@ -322,8 +334,8 @@ function handleSubmit() {
       <!-- Modal Footer -->
       <div class="modal-footer">
         <div class="footer-stats">
-          <button v-if="selectedList.length || showSelectedOnly" class="selected-link" @click="toggleSelectedView">{{ showSelectedOnly && !activeVideo ? '返回全部' : '已选 ' + selectedList.length + ' 个文件 ›' }}</button>
-          <span v-else>已选 <span class="highlight-num">0</span> 个文件</span>
+          <button v-if="selectedList.length || showSelectedOnly" class="selected-link" @click="toggleSelectedView">{{ showSelectedOnly && !activeVideo ? '返回全部' : '已选 ' + selectedText + ' ›' }}</button>
+          <span v-else>已选 <span class="highlight-num">0</span> {{ activeVideo ? '个分 P' : '个视频' }}</span>
         </div>
 
         <div class="footer-actions">

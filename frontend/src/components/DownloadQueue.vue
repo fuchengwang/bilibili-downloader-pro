@@ -1824,8 +1824,8 @@ onUnmounted(() => {
 .modal-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(6, 8, 12, 0.72);
-  backdrop-filter: blur(10px);
+  background: var(--overlay-bg);
+  backdrop-filter: blur(var(--overlay-blur));
   display: flex;
   align-items: center;
   justify-content: center;

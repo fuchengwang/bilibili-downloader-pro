@@ -5,7 +5,7 @@
 <style>html, body, #app { height: 100%; }</style>
 <div id="app"></div>
 <script type="module">
-// 用模拟账号运行完整界面：?theme=light|dark|midnight，?vip=1 为大会员，?fail=1 时第二页首次加载失败
+// 用模拟账号运行完整界面：?theme=light|dark|midnight，?out=1 未登录，?done=1 有已下载的视频，?vip=1 为大会员，?fail=1 时第二页首次加载失败
 const query = new URL(location.href).searchParams
 const theme = query.get('theme') || 'light'
 let failOnce = query.has('fail')
@@ -15,9 +15,9 @@ const all = kind => Array.from({ length: 95 }, (_, i) => ({
   key: `${kind}-${i}`, url: `https://www.bilibili.com/video/BV${i}`, cover: cover(i), owner: i % 4 ? '测试UP主' : '名字特别特别长的一位测试UP主用来检查截断',
   title: i === 3 ? '已失效视频' : i % 5 === 1 ? `第 ${i} 条 标题非常长的视频，用来检查一行放不下的时候会不会把右边的按钮挤出去或者换行变得乱糟糟的` : `第 ${i} 条 ${i % 3 ? '美食' : '编程'}视频`,
   subtitle: kind === 'history' && i % 6 === 0 ? 'P3 第三集的标题' : '', durationStr: '12:34',
-  time: now - i * (kind === 'history' ? 9000 : 86400), parts: i % 6 ? 1 : 12, invalid: i === 3, collectionId: i % 6 === 2 ? 7 : 0,
+  time: now - i * (kind === 'history' ? 9000 : 86400), parts: i === 2 ? 2 : i % 6 ? 1 : 12, invalid: i === 3, collectionId: i % 6 === 2 ? 700 + i : 0,
 }))
-const data = { favorites: all('favorites'), history: all('history') }
+const data = { favorites: all('favorites'), history: all('history'), site: all('site') }
 window.qa = { calls: [], added: [] }
 async function page(kind, keyword, cursor) {
   await new Promise(resolve => setTimeout(resolve, 150))
@@ -26,32 +26,58 @@ async function page(kind, keyword, cursor) {
   const list = data[kind].filter(item => item.title.includes(keyword))
   return { items: list.slice((n - 1) * 20, n * 20), next: String(n + 1), hasMore: n * 20 < list.length }
 }
-const user = { isLogin: true, mid: 10001, uname: '测试账号', face: cover(5), level: 6, vipType: 1, vipStatus: 0, vipLabel: '普通用户', vipDueDate: 1, vipDueStr: '2026-11-23', money: 128.5 }
+const user = { isLogin: !query.has('out'), mid: 10001, uname: '测试账号', face: cover(5), level: 6, vipType: 1, vipStatus: 0, vipLabel: '普通用户', vipDueDate: 1, vipDueStr: '2026-11-23', money: 128.5 }
 if (query.has('vip')) Object.assign(user, { vipStatus: 1, vipType: 2, vipLabel: '年度大会员', vipDueStr: '2027-11-23' })
 const episodes = Array.from({ length: 6 }, (_, i) => ({ index: i + 1, page: i + 1, cid: 100 + i, bvid: 'BV0', aid: 1, epid: 0, title: `第 ${i + 1} 集`, longTitle: '', duration: 60, durationStr: '01:00', cover: cover(i), badge: '' }))
 let settings = { downloadDir: '', defaultQuality: 'highest', defaultCodec: 'auto', autoClipboard: false, theme }
 const mocks = {
   GetSettings: async () => ({ ...settings }), SaveSettings: async next => { settings = next },
   GetUserInfo: async () => user, GetCachedUserInfo: async () => user, CheckLicense: async () => ({ success: true, data: {} }),
-  GetTasks: async () => [], ReadClipboard: async () => '', GetUpdateState: async () => ({ revision: 0 }), Logout: async () => {},
+  GetTasks: async () => query.has('done') ? [['BV4', 400], ['BV8', 801], ['BV8x0', 800], ['BV14x0', 1400], ['BV0', 0], ['BV0', 1]].concat(Array.from({ length: 6 }, (_, i) => [i === 1 ? 'BV20' : `BV20x${i}`, 2000 + i]), [['BV20x3', 2053]]).map(([bvid, cid]) => ({ id: `t${cid}`, bvid, epid: 0, cid, partPage: 1, title: '视频', status: 'completed', progress: 100, outputPath: `/tmp/${cid}.mp4`, qualityId: 80, qualityLabel: '1080P 高清', createdAt: now, completedAt: now })) : [], ReadClipboard: async () => '', GetUpdateState: async () => ({ revision: 0 }), Logout: async () => {},
   GetFavoriteFolders: async () => [{ id: 1, title: '默认收藏夹', count: 95 }, { id: 2, title: '名字比较长的学习资料收藏夹', count: 40 }],
   GetFavorites: async (...args) => { window.qa.calls.push(['favorites', ...args]); return page('favorites', args[1], args[3]) },
   GetWatchHistory: async (...args) => { window.qa.calls.push(['history', ...args]); return page('history', ...args) },
-  // 第 6 的倍数为多P，除以 6 余 2 为合集，其余为单个视频；余 5 的解析失败
+  GetSiteVideos: async (...args) => { window.qa.calls.push(['site', ...args]); return page('site', ...args) },
+  // 第 6 的倍数为多集，除以 6 余 2 为合集（第 2 条的合集只有它自己），余 5 的解析失败；?hang=1 时后端不再回应下载请求
   ParseURL: async url => {
+    window.qa.calls.push(['parse', url])
     await new Promise(resolve => setTimeout(resolve, 120))
-    const n = Number(url.match(/BV(\d+)/)[1]) % 6
-    if (n === 5) throw '稿件不可见'
-    const parts = n === 0 || n === 2 ? episodes : episodes.slice(0, 1)
-    return { type: 'normal', bvid: 'BV0', aid: 1, title: '视频', collectionTitle: n === 2 ? '测试合集' : '', isCollection: parts.length > 1, totalParts: parts.length, hasLinkedEpisode: true, defaultPage: Math.min(2, parts.length), episodes: parts, ...(n === 2 ? { collectionId: 7, collectionVideos: {} } : {}) }
+    const n = Number(url.match(/BV(\d+)/)[1])
+    if (n % 6 === 5) throw '稿件不可见'
+    const ep = (i, bvid, page) => ({ ...episodes[i], cid: n * 100 + i, bvid, page })
+    const collection = n % 6 === 2
+    const list = n === 2 ? [ep(0, 'BV2', 1)] : collection ? episodes.map((_, i) => ep(i, i === 1 ? `BV${n}` : `BV${n}x${i}`, 1))
+      : n % 6 ? [ep(0, `BV${n}`, 1)] : episodes.map((_, i) => ep(i, `BV${n}`, i + 1))
+    const groups = Object.fromEntries(list.map((e, i) => [e.bvid, { bvid: e.bvid, parts: n === 2 || i === 3 ? [e, { ...e, cid: e.cid + 50, page: 2 }] : [e] }]))
+    return { type: 'normal', bvid: `BV${n}`, aid: 1, title: '视频', collectionTitle: collection ? '测试合集' : '', isCollection: collection, totalParts: list.length, hasLinkedEpisode: true, defaultPage: collection && n > 2 ? 2 : 1, episodes: list, ...(collection ? { collectionId: 700 + n, collectionVideos: groups } : {}) }
   },
   GetPlaybackInfo: async () => ({ qualities: [{ id: 120, label: '4K 超清', isVipRequired: true }, { id: 80, label: '1080P 高清', isAvailable: true }, { id: 64, label: '720P 高清', isAvailable: true }] }),
   GetCollectionVideoParts: async ep => ({ bvid: ep.bvid, parts: [ep] }),
-  AddDownloadTasks: async req => { window.qa.added.push(req); return [{ id: String(Math.random()), title: req.title, status: 'pending', createdAt: now }] },
-  CheckHistoryFiles: async () => ({}),
+  AddDownloadTasks: async req => {
+    window.qa.added.push(req)
+    if (query.has('hang')) return new Promise(() => {})
+    const bvids = req.nestedVideos?.length ? req.nestedVideos : [req.bvid]
+    const tasks = req.episodes.map((cid, i) => ({ id: `t${cid}`, bvid: bvids[Math.min(i, bvids.length - 1)], epid: 0, cid, partPage: i + 1, title: req.title, partTitle: `第 ${i + 1} 集`, status: 'queued', progress: 0, speed: 0, speedStr: '0 KB/s', sizeStr: '', qualityId: 80, qualityLabel: '1080P 高清', outputPath: `/tmp/${cid}.mp4`, createdAt: now, queueOrder: cid }))
+    emit('task:batch-update', tasks)
+    for (const task of tasks) void simulate(task)
+    return tasks
+  },
+  CheckHistoryFiles: async paths => Object.fromEntries(paths.map(path => [path, 'present'])),
+}
+const deleted = new Set()
+mocks.DeleteTask = async id => { deleted.add(id); window.qa.deleted = [...deleted] }
+const listeners = {}
+const emit = (name, data) => (listeners[name] || []).forEach(run => run(structuredClone(data)))
+async function simulate(task) {
+  for (let progress = 0; progress <= 100; progress += 4) {
+    await new Promise(resolve => setTimeout(resolve, 150))
+    if (deleted.has(task.id)) return
+    emit('task:update', { ...task, status: 'downloading', progress })
+  }
+  emit('task:update', { ...task, status: 'completed', progress: 100, completedAt: now })
 }
 window.go = { main: { App: new Proxy(mocks, { get: (target, name) => target[name] || (async () => null) }) } }
-window.runtime = new Proxy({ Environment: async () => ({ platform: 'darwin' }), EventsOnMultiple: () => () => {} }, { get: (target, name) => target[name] || (() => {}) })
+window.runtime = new Proxy({ Environment: async () => ({ platform: 'darwin' }), EventsOnMultiple: (name, run) => { (listeners[name] ||= []).push(run); return () => {} } }, { get: (target, name) => target[name] || (() => {}) })
 localStorage.setItem('bbdown-theme', theme)
 await import('../../src/main.ts')
 </script>

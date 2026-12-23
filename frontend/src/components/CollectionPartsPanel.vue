@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ArrowLeft, CheckSquare, MinusSquare, Square, Search, X, ChevronLeft, ChevronRight } from 'lucide-vue-next'
+import { ArrowLeft, CheckSquare, MinusSquare, Square, Search, X } from 'lucide-vue-next'
 import { bilibili } from '../../wailsjs/go/models'
 import { filterEpisodes, selectEpisodes } from '../utils/episode-selection'
 import type { EpisodeAccess } from '../utils/episode-playback'
@@ -12,6 +12,7 @@ const props = defineProps<{
   accessFor: (cid: number) => EpisodeAccess
   canSelect: (cid: number) => boolean
   downloadedFor?: (cid: number) => boolean
+  standalone?: boolean // 没有上一级合集可返回
 }>()
 const emit = defineEmits<{
   (e: 'back'): void
@@ -21,20 +22,24 @@ const query = ref('')
 const onlySelected = ref(false)
 const range = ref('')
 const rangeError = ref('')
-const page = ref(1)
-const pageSize = 20
 const chosen = computed(() => props.video.parts.filter(p => props.canSelect(p.cid) && props.selection[p.cid]))
 const matches = computed(() => filterEpisodes(props.video.parts.map(p => ({ ...p, index: p.page })), query.value))
 const filtered = computed(() => onlySelected.value ? matches.value.filter(p => props.canSelect(p.cid) && props.selection[p.cid]) : matches.value)
 const selectable = computed(() => filtered.value.filter(p => props.canSelect(p.cid)))
 const filteredSelected = computed(() => selectable.value.filter(p => props.selection[p.cid]).length)
 const allFilteredSelected = computed(() => selectable.value.length > 0 && filteredSelected.value === selectable.value.length)
-const pageCount = computed(() => Math.max(1, Math.ceil(filtered.value.length / pageSize)))
-const visible = computed(() => filtered.value.slice((page.value - 1) * pageSize, page.value * pageSize))
-watch([query, onlySelected, () => props.video.bvid], () => { page.value = 1 })
-watch(pageCount, count => { if (page.value > count) page.value = count })
-function toggle(cid: number) {
-  if (props.canSelect(cid)) emit('select', { ...props.selection, [cid]: !props.selection[cid] })
+const list = ref<HTMLElement | null>(null)
+let anchor = 0
+watch([query, onlySelected], () => { anchor = 0; if (list.value) list.value.scrollTop = 0 })
+// 按住 Shift 再点一项，两项之间一起勾选或取消。
+function toggle(cid: number, extend = false) {
+  if (!props.canSelect(cid)) return
+  const checked = !props.selection[cid]
+  const ids = selectable.value.map(part => part.cid)
+  const [from, to] = [ids.indexOf(anchor), ids.indexOf(cid)]
+  const range = extend && from >= 0 ? ids.slice(Math.min(from, to), Math.max(from, to) + 1) : [cid]
+  anchor = cid
+  emit('select', { ...props.selection, ...Object.fromEntries(range.map(id => [id, checked])) })
 }
 function selectResults(invert = false) { emit('select', selectEpisodes(props.selection, selectable.value, invert)) }
 function toggleResults() {
@@ -90,12 +95,13 @@ function applyRange() {
 <template>
   <section class="parts-panel" aria-label="当前视频的分 P 选择">
     <div class="parts-heading">
-      <button class="back-button" @click="emit('back')"><ArrowLeft :size="15" />合集</button>
+      <button v-if="!standalone" class="back-button" @click="emit('back')"><ArrowLeft :size="15" />合集</button>
       <h3>{{ video.title }}</h3>
-      <p>第 {{ video.index }} 集 <span>·</span> {{ video.parts.length }} 个分 P <span>·</span> 已选 {{ chosen.length }} 个</p>
+      <p>共 {{ video.parts.length }} 个分 P</p>
     </div>
     <div class="parts-tools">
       <label class="parts-search"><Search :size="15" /><input v-model="query" type="search" placeholder="搜索分 P 标题或序号，如 P8、1-10" aria-label="搜索此视频的分 P" /><button v-if="query" @click="query = ''" aria-label="清除分 P 搜索"><X :size="14" /></button></label>
+      <slot />
       <div class="parts-actions">
         <button role="checkbox" :aria-checked="allFilteredSelected ? 'true' : filteredSelected ? 'mixed' : 'false'" :disabled="selectable.length === 0" @click="toggleResults"><CheckSquare v-if="allFilteredSelected" :size="14" /><MinusSquare v-else-if="filteredSelected" :size="14" /><Square v-else :size="14" />{{ allFilteredSelected ? '取消全选' : '全选' }}{{ query || onlySelected ? '结果' : '此视频' }}</button>
         <button :disabled="!selectable.length" @click="selectResults(true)">{{ query || onlySelected ? '反选结果' : '反选' }}</button>
@@ -103,9 +109,9 @@ function applyRange() {
         <button v-if="onlySelected && chosen.length" @click="clearVideo">清空此视频</button>
       </div>
     </div>
-    <div class="parts-scroll">
+    <div ref="list" class="parts-scroll">
       <button
-        v-for="part in visible"
+        v-for="part in filtered"
         :key="part.cid"
         class="part-option"
         :class="{ selected: canSelect(part.cid) && selection[part.cid] }"
@@ -115,7 +121,7 @@ function applyRange() {
         :aria-disabled="!canSelect(part.cid)"
         :aria-description="downloadedFor?.(part.cid) ? '已下载' : accessFor(part.cid).reason"
         :title="downloadedFor?.(part.cid) ? '已下载' : accessFor(part.cid).reason"
-        @click="toggle(part.cid)"
+        @click="toggle(part.cid, $event.shiftKey)"
       >
         <EpisodeSelectionMark :state="accessFor(part.cid).state" :checked="canSelect(part.cid) && !!selection[part.cid]" />
         <span class="part-number">P{{ part.page }}</span><span class="part-title">{{ part.title }}</span>
@@ -124,7 +130,6 @@ function applyRange() {
       </button>
       <div v-if="filtered.length === 0" class="parts-empty"><Search :size="24" /><p>{{ onlySelected ? '当前结果中没有已选分 P' : '没有找到匹配的分 P' }}</p></div>
     </div>
-    <div v-if="pageCount > 1" class="parts-pagination"><span>{{ (page - 1) * pageSize + 1 }}–{{ Math.min(page * pageSize, filtered.length) }} / {{ filtered.length }} 个分 P</span><div><button :disabled="page === 1" @click="page--" aria-label="上一页分 P"><ChevronLeft :size="14" /></button><label>第 <select v-model="page" aria-label="分 P 页码"><option v-for="n in pageCount" :key="n" :value="n">{{ n }}</option></select> / {{ pageCount }} 页</label><button :disabled="page === pageCount" @click="page++" aria-label="下一页分 P"><ChevronRight :size="14" /></button></div></div>
   </section>
 </template>
 
@@ -142,11 +147,12 @@ h3 { color: var(--text-primary); font-size: 15px; font-weight: 600; line-height:
 .parts-range { width: 100%; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 9px 0 0; border-top: 1px solid var(--border-subtle); font-size: 11px; color: var(--text-muted); }.range-heading { width: 45px; flex-shrink: 0; }.range-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }.parts-range input { width: 160px; height: 29px; padding: 0 8px; font-size: 11.5px; }.parts-range button[type=submit] { color: var(--bili-pink); }.parts-range .range-error { width: 100%; color: var(--danger); }
 .parts-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 24px 16px; display: flex; flex-direction: column; }
 .part-option { flex-shrink: 0; display: flex; align-items: flex-start; gap: 12px; min-height: 43px; padding: 12px 8px; background: transparent; border: 0; border-bottom: 1px solid var(--border-subtle); border-radius: 0; text-align: left; color: var(--text-primary); }.part-option:hover { background: var(--neutral-03); }.part-option.selected { background: rgba(251,114,153,.06); }.part-option > svg { flex-shrink: 0; margin-top: 1px; }.selected-icon { color: var(--bili-pink); }.empty-icon { color: var(--text-muted); opacity: .75; }.part-number { flex-shrink: 0; min-width: 30px; color: var(--text-muted); font-size: 11px; font-variant-numeric: tabular-nums; line-height: 1.6; }.part-title { flex: 1; min-width: 0; overflow-wrap: anywhere; line-height: 1.5; font-size: 12.5px; }.part-duration { flex-shrink: 0; width: 55px; text-align: right; font-variant-numeric: tabular-nums; font-size: 11px; color: var(--text-muted); line-height: 1.7; }
-.parts-pagination { flex-shrink: 0; padding: 8px 24px; min-height: 38px; border-top: 1px solid var(--border-subtle); display: flex; justify-content: space-between; align-items: center; color: var(--text-muted); font-size: 11px; }.parts-pagination > div { display: flex; align-items: center; gap: 8px; }.parts-pagination button { display: flex; padding: 5px; background: transparent; border-radius: 5px; color: var(--text-secondary); }.parts-pagination select { font-size: 11px; padding: 2px 5px; min-width: 42px; }.parts-empty { flex: 1; min-height: 100px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--text-muted); font-size: 12px; }
+.parts-empty { flex: 1; min-height: 100px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--text-muted); font-size: 12px; }
 button:disabled { opacity: .45; cursor: default; }button:focus-visible { outline: 2px solid var(--bili-pink); outline-offset: 2px; }
 .parts-tools { gap: 12px 16px; padding-bottom: 12px; }
-.parts-search { flex-basis: 100%; height: 34px; }
-.parts-actions { flex: 1 1 300px; min-width: 0; gap: 4px; }
+.parts-search { flex: 1 1 210px; }
+.parts-search input::-webkit-search-cancel-button { display: none; }
+.parts-actions { flex: 1 1 100%; min-width: 0; gap: 4px; }
 .parts-actions button { height: 30px; }
 .parts-actions button:first-child { padding-left: 0; padding-right: 12px; margin-right: 4px; border-right: 1px solid var(--border-subtle); border-radius: 0; }
 .sequence-select { flex: 0 0 190px; min-width: 190px; box-sizing: border-box; display: flex; align-items: center; height: 30px; border: 1px solid var(--border-subtle); border-radius: 6px; overflow: hidden; background: var(--bg-input); }
@@ -158,7 +164,8 @@ button:disabled { opacity: .45; cursor: default; }button:focus-visible { outline
 .parts-search input, .parts-actions button, .sequence-select input, .sequence-select button { font-size: 11.5px; }
 .parts-actions button:first-child { position: relative; padding: 0 7px; margin-right: 12px; border: 0; border-radius: 5px; }
 .parts-actions button:first-child::after { content: ''; position: absolute; right: -8px; top: 7px; width: 1px; height: 16px; background: var(--border-subtle); pointer-events: none; }
-.part-option { display: grid; grid-template-columns: 20px 30px minmax(0, 1fr) 55px; align-items: center; }
+/* 分 P 可能上千个，看不见的行不参与排版。 */
+.part-option { content-visibility: auto; contain-intrinsic-size: auto 44px; user-select: none; -webkit-user-select: none; display: grid; grid-template-columns: 20px 30px minmax(0, 1fr) 55px; align-items: center; }
 .part-option[aria-disabled="true"] { color: var(--text-secondary); cursor: default; }
 .part-option[aria-disabled="true"]:hover { background: transparent; }
 .part-option.selected { background: var(--episode-selected-bg); }

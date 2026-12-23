@@ -3,6 +3,7 @@ package bilibili
 import (
 	"context"
 	"fmt"
+	"html"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -21,7 +22,7 @@ type FavoriteFolder struct {
 	Count int    `json:"count"`
 }
 
-// LibraryItem 收藏或观看历史中的一条视频
+// LibraryItem 收藏、观看历史或全站列表中的一条视频
 type LibraryItem struct {
 	Key          string `json:"key"` // 列表内去重标识
 	URL          string `json:"url"` // 可直接交给解析流程的链接
@@ -30,7 +31,7 @@ type LibraryItem struct {
 	Cover        string `json:"cover"`
 	Owner        string `json:"owner"`
 	DurationStr  string `json:"durationStr"`
-	Time         int64  `json:"time"`  // 收藏或观看时间
+	Time         int64  `json:"time"`  // 收藏、观看或发布时间
 	Parts        int    `json:"parts"` // 稿件分P数
 	Invalid      bool   `json:"invalid"`
 	CollectionID int64  `json:"collectionId"` // 所属合集，0 表示不属于合集
@@ -51,12 +52,18 @@ type libraryResp[T any] struct {
 }
 
 func getLibrary[T any](ctx context.Context, c *Client, path string, params url.Values) (T, error) {
-	var resp libraryResp[T]
-	var zero T
 	if !c.IsLoggedIn() {
+		var zero T
 		return zero, fmt.Errorf("请先登录 B 站账号")
 	}
-	if err := c.GetJSON(ctx, "https://api.bilibili.com"+path+"?"+params.Encode(), &resp); err != nil {
+	return getPublic[T](ctx, c, path, params.Encode())
+}
+
+// getPublic 读取不登录也能访问的接口
+func getPublic[T any](ctx context.Context, c *Client, path, query string) (T, error) {
+	var resp libraryResp[T]
+	var zero T
+	if err := c.GetJSON(ctx, "https://api.bilibili.com"+path+"?"+query, &resp); err != nil {
 		return zero, fmt.Errorf("加载失败，请检查网络后重试: %w", err)
 	}
 	if resp.Code == -101 {
@@ -183,14 +190,19 @@ func (c *Client) markCollections(ctx context.Context, items []LibraryItem) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	cards, err := getLibrary[map[string]struct {
+	cards, err := getPublic[map[string]struct {
 		SeasonID int64 `json:"season_id"`
-	}](ctx, c, "/x/article/cards", url.Values{"ids": {strings.Join(ids, ",")}})
+		Videos   int   `json:"videos"`
+	}](ctx, c, "/x/article/cards", url.Values{"ids": {strings.Join(ids, ",")}}.Encode())
 	if err != nil {
 		return
 	}
 	for i := range items {
-		items[i].CollectionID = cards[fmt.Sprintf("av%d", items[i].aid)].SeasonID
+		card := cards[fmt.Sprintf("av%d", items[i].aid)]
+		items[i].CollectionID = card.SeasonID
+		if items[i].Parts == 0 { // 搜索结果不带分P数
+			items[i].Parts = card.Videos
+		}
 	}
 }
 
@@ -311,6 +323,78 @@ func historyItems(entries []historyEntry) []LibraryItem {
 		items = append(items, item)
 	}
 	return items
+}
+
+// FetchSiteVideos 搜索全站视频，不需要登录；没有关键词时为空。
+func (c *Client) FetchSiteVideos(ctx context.Context, keyword, cursor string) (*LibraryPage, error) {
+	page, err := libraryPageNumber(cursor)
+	if err != nil {
+		return nil, err
+	}
+	result := &LibraryPage{Items: []LibraryItem{}, Next: strconv.Itoa(page + 1)}
+	if keyword = strings.TrimSpace(keyword); keyword == "" {
+		return result, nil
+	}
+
+	query, err := c.SignWbiParams(ctx, map[string]string{
+		"search_type": "video", "keyword": keyword, "page": strconv.Itoa(page), "page_size": strconv.Itoa(libraryPageSize),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("加载失败，请检查网络后重试: %w", err)
+	}
+	data, err := getPublic[struct {
+		NumPages int    `json:"numPages"`
+		Voucher  string `json:"v_voucher"`
+		Result   []struct {
+			Type     string `json:"type"`
+			AID      int64  `json:"aid"`
+			BVID     string `json:"bvid"`
+			Title    string `json:"title"`
+			Pic      string `json:"pic"`
+			Author   string `json:"author"`
+			PubDate  int64  `json:"pubdate"`
+			Duration string `json:"duration"`
+		} `json:"result"`
+	}](ctx, c, "/x/web-interface/wbi/search/type", query)
+	if err != nil {
+		return nil, err
+	}
+	// 请求过于频繁时返回成功但没有结果，不能当成“没有找到”。
+	if data.Voucher != "" && len(data.Result) == 0 {
+		return nil, fmt.Errorf("B 站暂时限制了搜索，请稍后重试")
+	}
+	result.HasMore = page < data.NumPages && len(data.Result) > 0
+	for _, v := range data.Result {
+		if v.Type != "video" || v.BVID == "" {
+			continue
+		}
+		result.Items = append(result.Items, LibraryItem{
+			Key: v.BVID, URL: libraryVideoURL(v.BVID, 1), Title: searchTitle(v.Title), Cover: v.Pic, Owner: v.Author,
+			DurationStr: searchDuration(v.Duration), Time: v.PubDate, aid: v.AID,
+		})
+	}
+	c.markCollections(ctx, result.Items)
+	return result, nil
+}
+
+var searchHighlight = regexp.MustCompile(`</?em[^>]*>`)
+
+// 搜索结果的标题带有高亮标签和转义字符。
+func searchTitle(title string) string {
+	return html.UnescapeString(searchHighlight.ReplaceAllString(title, ""))
+}
+
+// 搜索结果的时长写作“分:秒”，分钟可以超过 60 且不补零。
+func searchDuration(text string) string {
+	seconds := 0
+	for _, part := range strings.Split(text, ":") {
+		n, err := strconv.Atoi(part)
+		if err != nil {
+			return text
+		}
+		seconds = seconds*60 + n
+	}
+	return utils.FormatDuration(seconds)
 }
 
 // Uploaders often number part titles themselves ("P1. 引言", "50. 练习").

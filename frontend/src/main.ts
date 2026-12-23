@@ -1,6 +1,7 @@
 import { createApp } from 'vue'
 import App from './App.vue'
 import './styles/main.css'
+import { handleGlobalKey } from './utils/keyboard'
 import { Environment } from '../wailsjs/runtime/runtime'
 
 // Packaged builds receive the platform with the initial HTML.
@@ -20,5 +21,7 @@ document.addEventListener('contextmenu', (event) => {
   if (selection) return
   event.preventDefault()
 })
+
+document.addEventListener('keydown', handleGlobalKey)
 
 createApp(App).mount('#app')

@@ -4,6 +4,8 @@ import {
   Layers,
   X,
   CheckSquare,
+  MinusSquare,
+  Square,
   Clock,
   Download,
   Search
@@ -51,6 +53,8 @@ const hiddenSelectedCount = computed(() => {
   const visibleCids = new Set(visibleEpisodes.value.map(ep => ep.cid))
   return selectedList.value.filter(ep => !visibleCids.has(ep.cid)).length
 })
+const visibleSelected = computed(() => selectableVisible.value.filter(ep => selectedMap.value[ep.cid]).length)
+const allVisibleSelected = computed(() => visibleSelected.value > 0 && visibleSelected.value === selectableVisible.value.length)
 const selectionScope = computed(() => searchQuery.value.trim() || showSelectedOnly.value ? '结果' : '全部')
 watch(searchQuery, () => { showSelectedOnly.value = false })
 
@@ -77,6 +81,13 @@ const selectedList = computed(() => {
 function toggleEpisode(cid: number) {
   if (!canSelect(cid)) return
   selectedMap.value[cid] = !selectedMap.value[cid]
+}
+
+function toggleAll() {
+  if (!allVisibleSelected.value) return selectAll()
+  const next = { ...selectedMap.value }
+  for (const ep of selectableVisible.value) delete next[ep.cid]
+  selectedMap.value = next
 }
 
 function selectAll() {
@@ -124,9 +135,9 @@ function handleSubmit() {
         @locate="locateCurrentEpisode"
       >
         <div class="tool-actions">
-          <button class="tool-btn" :disabled="!selectableVisible.length" @click="selectAll">
-            <CheckSquare :size="14" />
-            <span>全选{{ selectionScope === '结果' ? '结果' : '可选项' }}（{{ selectableVisible.length }}）</span>
+          <button class="tool-btn" :disabled="!selectableVisible.length" role="checkbox" :aria-checked="allVisibleSelected ? 'true' : visibleSelected ? 'mixed' : 'false'" @click="toggleAll">
+            <CheckSquare v-if="allVisibleSelected" :size="14" /><MinusSquare v-else-if="visibleSelected" :size="14" /><Square v-else :size="14" />
+            <span>{{ allVisibleSelected ? '取消全选' : '全选' }}{{ selectionScope === '结果' ? '结果' : '' }}（{{ selectableVisible.length }}）</span>
           </button>
           <button class="tool-btn" :disabled="!selectableVisible.length" @click="invertSelection">{{ selectionScope === '结果' ? '反选结果' : '反选' }}</button>
           <button v-if="selectedList.length" class="tool-btn" @click="deselectAll">清空已选</button>

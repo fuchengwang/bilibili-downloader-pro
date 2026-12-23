@@ -647,6 +647,14 @@ func (a *App) GetWatchHistory(keyword, cursor string) (*bilibili.LibraryPage, er
 	return a.biliClient.FetchWatchHistory(a.ctx, keyword, cursor)
 }
 
+// GetSiteVideos 分页搜索全站视频
+func (a *App) GetSiteVideos(keyword, cursor string) (*bilibili.LibraryPage, error) {
+	if err := a.requireLicense(); err != nil {
+		return nil, err
+	}
+	return a.biliClient.FetchSiteVideos(a.ctx, keyword, cursor)
+}
+
 // Logout 退出登录
 func (a *App) Logout() error {
 	return a.biliClient.ClearCookies()
